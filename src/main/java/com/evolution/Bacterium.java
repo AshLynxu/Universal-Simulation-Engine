@@ -4,10 +4,12 @@ import processing.core.PApplet;
 import processing.core.PVector;
 import java.util.List;
 
+import com.evolution.core.SimSettings;
+
 public class Bacterium extends Agent {
 
-    public Bacterium(PApplet p, int x, int y, int z, int w, int h, int d) {
-        super(p, x, y, z, w, h, d);
+    public Bacterium(PApplet p, World world, int x, int y, int z) {
+        super(p, world, x, y, z);
         this.properties.put("virulence", (float) (10 + Math.random() * 80));
     }
 
@@ -36,12 +38,8 @@ public class Bacterium extends Agent {
     public void display(PApplet renderer, float dt) {
         float scale = SimSettings.CELL_SIZE;
         PVector target = new PVector(x * scale, y * scale, z * scale);
-
-        // --- TIME-BASED SMOOTHING ---
-        // Slide speed factor: 10.0 means it covers distance in ~0.3 seconds
         float smoothFactor = 1.0f - (float) Math.exp(-10.0f * dt);
 
-        // Linear Interpolation relative to time, not frames
         visualPos.x += (target.x - visualPos.x) * smoothFactor;
         visualPos.y += (target.y - visualPos.y) * smoothFactor;
         visualPos.z += (target.z - visualPos.z) * smoothFactor;

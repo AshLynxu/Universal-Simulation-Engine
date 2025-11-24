@@ -1,4 +1,4 @@
-package com.evolution;
+package com.evolution.core;
 
 public class SimSettings {
     // These now represent Grid Coordinates, not Pixels

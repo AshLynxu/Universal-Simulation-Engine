@@ -1,40 +1,24 @@
 package com.evolution;
 
-import java.util.ArrayList;
-import java.util.List;
-
 public class HeadlessSimulation implements Runnable {
 
     String simId;
-    List<Agent> population;
+    public World world; // Logic is now here
     Telemetry telemetry;
     boolean running = true;
-    public final Object lock = new Object();
 
-    int width, height, depth; // In Grid Cells
+    // Lock is now the world object itself
+    public Object lock;
 
     public HeadlessSimulation(String id, Telemetry t, int w, int h, int d) {
         this.simId = id;
         this.telemetry = t;
-        this.width = w;
-        this.height = h;
-        this.depth = d;
+        this.world = new World(w, h, d);
+        this.lock = this.world; // Sync on the world data container
 
-        this.population = new ArrayList<>();
-
-        // Spawn randomly in Grid
-        for (int i = 0; i < 40; i++) {
-            int rx = (int) (Math.random() * w);
-            int ry = (int) (Math.random() * h);
-            int rz = (int) (Math.random() * -d);
-            population.add(new Bacterium(null, rx, ry, rz, w, h, d));
-        }
-        for (int i = 0; i < 5; i++) {
-            int rx = (int) (Math.random() * w);
-            int ry = (int) (Math.random() * h);
-            int rz = (int) (Math.random() * -d);
-            population.add(new HostCell(null, rx, ry, rz, w, h, d));
-        }
+        // Clean Spawning
+        world.spawnRandom((x, y, z) -> new Bacterium(null, world, x, y, z), 40);
+        world.spawnRandom((x, y, z) -> new HostCell(null, world, x, y, z), 5);
     }
 
     @Override
@@ -44,7 +28,7 @@ public class HeadlessSimulation implements Runnable {
             int steps = telemetry.simulationSpeed;
             synchronized (lock) {
                 for (int i = 0; i < steps; i++)
-                    physicsStep();
+                    world.update();
             }
             if (frameCount % 60 == 0)
                 report();
@@ -56,51 +40,24 @@ public class HeadlessSimulation implements Runnable {
         }
     }
 
-    private void physicsStep() {
-        List<Agent> nextGen = new ArrayList<>();
-        List<Agent> deaths = new ArrayList<>();
-        List<Agent> snapshot = new ArrayList<>(population);
-
-        for (Agent a : snapshot) {
-            if (a.dead)
-                continue;
-            a.update(population);
-            if (!a.offspring.isEmpty()) {
-                nextGen.addAll(a.offspring);
-                a.offspring.clear();
-            }
-            if (a.dead)
-                deaths.add(a);
-        }
-        population.removeAll(deaths);
-        population.addAll(nextGen);
-    }
-
     private void report() {
-        // Just report count for now
-        float avgSpeed = 1.0f; // Discrete speed is constant
-        float avgSize = 1.0f;
-        String sizeStr = width + "x" + height + "x" + depth;
-        telemetry.updateStats(simId, population.size(), avgSpeed, avgSize, 0, sizeStr);
+        String sizeStr = world.width + "x" + world.height + "x" + world.depth;
+        telemetry.updateStats(simId, world.population.size(), 1.0f, 1.0f, 0, sizeStr);
     }
 
     public void stop() {
         running = false;
     }
 
-    public List<Agent> getPopulation() {
-        return population;
-    }
-
     public int getWidth() {
-        return width;
+        return world.width;
     }
 
     public int getHeight() {
-        return height;
+        return world.height;
     }
 
     public int getDepth() {
-        return depth;
+        return world.depth;
     }
 }

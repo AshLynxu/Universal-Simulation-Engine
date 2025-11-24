@@ -4,12 +4,14 @@ import processing.core.PApplet;
 import processing.core.PVector;
 import java.util.List;
 
+import com.evolution.core.SimSettings;
+
 public class HostCell extends Agent {
 
     int infectionLoad = 0;
 
-    public HostCell(PApplet p, int x, int y, int z, int w, int h, int d) {
-        super(p, x, y, z, w, h, d);
+    public HostCell(PApplet p, World world, int x, int y, int z) {
+        super(p, world, x, y, z);
         this.properties.put("resistance", (float) (Math.random() * 100));
     }
 
@@ -31,7 +33,7 @@ public class HostCell extends Agent {
         this.dead = true;
         int count = Math.max(5, infectionLoad);
         for (int i = 0; i < count; i++) {
-            offspring.add(new Bacterium(p, x, y, z, boundsX, boundsY, boundsZ));
+            offspring.add(new Bacterium(p, world, x, y, z));
         }
     }
 
@@ -48,9 +50,8 @@ public class HostCell extends Agent {
     public void display(PApplet renderer, float dt) {
         float scale = SimSettings.CELL_SIZE;
         PVector target = new PVector(x * scale, y * scale, z * scale);
-
-        // Time-Based Smoothing
         float smoothFactor = 1.0f - (float) Math.exp(-10.0f * dt);
+
         visualPos.x += (target.x - visualPos.x) * smoothFactor;
         visualPos.y += (target.y - visualPos.y) * smoothFactor;
         visualPos.z += (target.z - visualPos.z) * smoothFactor;

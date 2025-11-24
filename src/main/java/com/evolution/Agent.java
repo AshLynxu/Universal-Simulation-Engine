@@ -1,38 +1,32 @@
 package com.evolution;
 
 import processing.core.PApplet;
-import processing.core.PVector; // Need PVector for visual interpolation
+import processing.core.PVector;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 
+import com.evolution.core.SimSettings;
+
 public abstract class Agent {
     protected PApplet p;
+    protected World world; // Reference to the environment
 
-    // Discrete Logic Coordinates
     public int x, y, z;
-
-    // Smooth Visual Coordinates (for rendering only)
     public PVector visualPos;
-
-    protected int boundsX, boundsY, boundsZ;
 
     public float health = 100;
     public boolean dead = false;
     public List<Agent> offspring = new ArrayList<>();
-
     public HashMap<String, Float> properties = new HashMap<>();
 
-    public Agent(PApplet p, int x, int y, int z, int w, int h, int d) {
+    public Agent(PApplet p, World world, int x, int y, int z) {
         this.p = p;
+        this.world = world;
         this.x = x;
         this.y = y;
         this.z = z;
-        this.boundsX = w;
-        this.boundsY = h;
-        this.boundsZ = d;
 
-        // Initialize visual pos to actual start pos (scaled)
         float scale = SimSettings.CELL_SIZE;
         this.visualPos = new PVector(x * scale, y * scale, z * scale);
     }
@@ -42,25 +36,31 @@ public abstract class Agent {
         int dy = (int) (Math.random() * 3) - 1;
         int dz = (int) (Math.random() * 3) - 1;
 
-        x += dx;
-        y += dy;
-        z += dz;
-        checkBounds();
-    }
+        // Proposed new position
+        int nx = x + dx;
+        int ny = y + dy;
+        int nz = z + dz;
 
-    protected void checkBounds() {
-        if (x < 0)
-            x = 0;
-        if (x >= boundsX)
-            x = boundsX - 1;
-        if (y < 0)
-            y = 0;
-        if (y >= boundsY)
-            y = boundsY - 1;
-        if (z > 0)
-            z = 0;
-        if (z <= -boundsZ)
-            z = -boundsZ + 1;
+        // Check Bounds
+        if (nx < 0)
+            nx = 0;
+        if (nx >= world.width)
+            nx = world.width - 1;
+        if (ny < 0)
+            ny = 0;
+        if (ny >= world.height)
+            ny = world.height - 1;
+        if (nz > 0)
+            nz = 0;
+        if (nz <= -world.depth)
+            nz = -world.depth + 1;
+
+        // Collision Check (Optional: Agents block each other?)
+        // if (!world.isOccupied(nx, ny, nz)) { ... }
+
+        x = nx;
+        y = ny;
+        z = nz;
     }
 
     public abstract void update(List<Agent> others);

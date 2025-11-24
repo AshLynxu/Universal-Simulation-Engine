@@ -3,23 +3,25 @@ package com.evolution;
 import processing.core.PApplet;
 import processing.event.MouseEvent;
 import processing.opengl.PJOGL;
-import java.util.ArrayList;
-import java.util.List;
+// import java.util.List;
+
+import com.evolution.core.SimSettings;
 
 public class Main extends PApplet {
 
     public static Main instance;
     String simId = "Visual-Sim-1";
-    List<Agent> localPopulation;
+
+    // REFACTOR: Use World object instead of raw lists/grids
+    World localWorld;
+
     HeadlessSimulation watchedSim = null;
     static Telemetry telemetryWindow;
     Agent selectedAgent = null;
     boolean checkSelection = false;
 
-    int gridW, gridH, gridD;
     float rotX = 0, rotY = 0, zoom = 0.5f;
 
-    // --- PHYSICS TIME VARIABLES ---
     long lastTime = 0;
     double accumulator = 0;
     final double NS_PER_TICK = 1_000_000_000.0 / 60.0;
@@ -45,33 +47,19 @@ public class Main extends PApplet {
 
         lastTime = System.nanoTime();
 
-        this.gridW = SimSettings.worldWidth;
-        this.gridH = SimSettings.worldHeight;
-        this.gridD = SimSettings.worldDepth;
-        localPopulation = new ArrayList<>();
+        // Init World
+        localWorld = new World(SimSettings.worldWidth, SimSettings.worldHeight, SimSettings.worldDepth);
         spawnLocalAgents();
     }
 
     private void spawnLocalAgents() {
-        for (int i = 0; i < 40; i++) {
-            int rx = (int) (random(gridW));
-            int ry = (int) (random(gridH));
-            int rz = (int) (random(-gridD, 0));
-            localPopulation.add(new Bacterium(this, rx, ry, rz, gridW, gridH, gridD));
-        }
-        for (int i = 0; i < 5; i++) {
-            int rx = (int) (random(gridW));
-            int ry = (int) (random(gridH));
-            int rz = (int) (random(-gridD, 0));
-            localPopulation.add(new HostCell(this, rx, ry, rz, gridW, gridH, gridD));
-        }
+        // Clean spawning via World class
+        localWorld.spawnRandom((x, y, z) -> new Bacterium(this, localWorld, x, y, z), 40);
+        localWorld.spawnRandom((x, y, z) -> new HostCell(this, localWorld, x, y, z), 5);
     }
 
     public void viewLocal() {
         this.watchedSim = null;
-        this.gridW = SimSettings.worldWidth;
-        this.gridH = SimSettings.worldHeight;
-        this.gridD = SimSettings.worldDepth;
         surface.setVisible(true);
         loop();
         surface.setTitle("Local Visual - Discrete Grid");
@@ -79,9 +67,6 @@ public class Main extends PApplet {
 
     public void viewRemote(HeadlessSimulation sim) {
         this.watchedSim = sim;
-        this.gridW = sim.getWidth();
-        this.gridH = sim.getHeight();
-        this.gridD = sim.getDepth();
         surface.setVisible(true);
         loop();
         surface.setTitle("WATCHING: " + sim.simId);
@@ -98,43 +83,36 @@ public class Main extends PApplet {
         if (telemetryWindow == null)
             return;
 
-        List<Agent> agentsRenderList = null;
-        Object lock = this;
+        // Determine which world we are rendering
+        World activeWorld = (watchedSim != null) ? watchedSim.world : localWorld;
+        Object lock = (watchedSim != null) ? watchedSim.world : localWorld; // Lock on the world object
 
         long now = System.nanoTime();
-        // Calculate Delta Time in Seconds for Rendering Smoothing
         float dt = (float) ((now - lastTime) / 1_000_000_000.0);
 
-        // Physics Accumulator Logic
+        // Physics Logic
         if (watchedSim == null) {
             double frameTime = (now - lastTime);
             lastTime = now;
-
             if (frameTime > 250_000_000)
                 frameTime = 250_000_000;
             accumulator += frameTime * telemetryWindow.simulationSpeed;
 
             while (accumulator >= NS_PER_TICK) {
-                physicsStep();
+                localWorld.update(); // Delegate to World
                 accumulator -= NS_PER_TICK;
             }
 
-            agentsRenderList = localPopulation;
             if (frameCount % 10 == 0)
-                reportTelemetry(localPopulation, simId);
+                reportTelemetry(localWorld, simId);
         } else {
-            lock = watchedSim.lock;
-            synchronized (lock) {
-                agentsRenderList = watchedSim.getPopulation();
-            }
-            lastTime = now;
+            lastTime = now; // Keep timer synced for interpolation
         }
 
-        drawScene(agentsRenderList, lock, dt);
+        drawScene(activeWorld, lock, dt);
     }
 
-    // Updated: Accepts dt
-    private void drawScene(List<Agent> agents, Object lockObj, float dt) {
+    private void drawScene(World world, Object lockObj, float dt) {
         if (selectedAgent != null && selectedAgent.dead)
             selectedAgent = null;
 
@@ -142,9 +120,9 @@ public class Main extends PApplet {
         lights();
 
         int cellSize = SimSettings.CELL_SIZE;
-        float pixelW = gridW * cellSize;
-        float pixelH = gridH * cellSize;
-        float pixelD = gridD * cellSize;
+        float pixelW = world.width * cellSize;
+        float pixelH = world.height * cellSize;
+        float pixelD = world.depth * cellSize;
 
         translate(width / 2, height / 2, -pixelD / 2);
         scale(zoom);
@@ -165,12 +143,12 @@ public class Main extends PApplet {
         popMatrix();
 
         synchronized (lockObj) {
-            if (agents != null) {
+            // Iterate over population safely
+            if (world.population != null) {
                 float closestDist = 1000;
                 Agent candidate = null;
                 try {
-                    for (Agent a : agents) {
-                        // Pass dt to agent for smooth lerping
+                    for (Agent a : world.population) {
                         a.display(this, dt);
 
                         if (checkSelection) {
@@ -193,7 +171,7 @@ public class Main extends PApplet {
                         }
                     }
                 } catch (Exception e) {
-                }
+                } // Catch concurrent mod during rendering
 
                 if (checkSelection) {
                     selectedAgent = candidate;
@@ -214,25 +192,9 @@ public class Main extends PApplet {
         text("FPS: " + (int) frameRate, 20, 20);
     }
 
-    private void physicsStep() {
-        List<Agent> nextGen = new ArrayList<>();
-        List<Agent> deaths = new ArrayList<>();
-        for (Agent a : localPopulation) {
-            a.update(localPopulation);
-            if (!a.offspring.isEmpty()) {
-                nextGen.addAll(a.offspring);
-                a.offspring.clear();
-            }
-            if (a.dead)
-                deaths.add(a);
-        }
-        localPopulation.removeAll(deaths);
-        localPopulation.addAll(nextGen);
-    }
-
-    void reportTelemetry(List<Agent> agents, String id) {
-        String sizeStr = gridW + "x" + gridH + "x" + gridD;
-        telemetryWindow.updateStats(id, agents.size(), 1.0f, 1.0f, frameRate, sizeStr);
+    void reportTelemetry(World w, String id) {
+        String sizeStr = w.width + "x" + w.height + "x" + w.depth;
+        telemetryWindow.updateStats(id, w.population.size(), 1.0f, 1.0f, frameRate, sizeStr);
     }
 
     public void mouseDragged() {
