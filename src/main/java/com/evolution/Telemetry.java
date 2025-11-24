@@ -3,9 +3,7 @@ package com.evolution;
 import processing.core.PApplet;
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
-
 import com.evolution.core.SimSettings;
-
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -27,9 +25,13 @@ public class Telemetry extends JFrame {
     private Set<String> terminatedSims;
     private int simCounter = 0;
 
-    // Input Fields
+    // UI
+    private JTabbedPane tabbedPane;
     private JTextField widthField, heightField, depthField;
     private JButton startVisualBtn;
+
+    // State Tracking
+    private String currentViewedId = "Visual-Sim-1"; // Default start
 
     public Telemetry() {
         super("Evolution Control Center");
@@ -37,13 +39,28 @@ public class Telemetry extends JFrame {
         activeSims = new HashMap<>();
         terminatedSims = Collections.synchronizedSet(new HashSet<>());
 
-        setSize(700, 550);
+        setSize(900, 600);
         setLocation(50, 50);
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setLayout(new BorderLayout());
+
+        // --- Root Layout is now a Tabbed Pane ---
+        tabbedPane = new JTabbedPane();
+        tabbedPane.setBackground(new Color(30, 30, 30));
+        tabbedPane.setForeground(Color.WHITE);
+
+        // --- Tab 1: Dashboard (The original UI) ---
+        JPanel dashboardPanel = createDashboardPanel();
+        tabbedPane.addTab("Dashboard", dashboardPanel);
+
+        add(tabbedPane);
+        setVisible(true);
+    }
+
+    private JPanel createDashboardPanel() {
+        JPanel panel = new JPanel(new BorderLayout());
 
         // --- Table Setup ---
-        String[] columns = { "Sim ID", "Population", "Avg Speed", "Avg Size", "FPS", "World Size" };
+        String[] columns = { "Sim ID", "Total", "Bac", "Host", "Voter", "Avg Var 1", "Avg Var 2", "FPS", "Size" };
         tableModel = new DefaultTableModel(columns, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
@@ -53,7 +70,13 @@ public class Telemetry extends JFrame {
         table = new JTable(tableModel);
         rowMap = new HashMap<>();
 
-        // --- DOUBLE CLICK LISTENER ---
+        // Set column widths
+        table.getColumnModel().getColumn(0).setPreferredWidth(100);
+        table.getColumnModel().getColumn(1).setPreferredWidth(50);
+        table.getColumnModel().getColumn(2).setPreferredWidth(40);
+        table.getColumnModel().getColumn(3).setPreferredWidth(40);
+        table.getColumnModel().getColumn(4).setPreferredWidth(40);
+
         table.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
@@ -72,28 +95,25 @@ public class Telemetry extends JFrame {
         table.setBackground(new Color(40, 40, 40));
         table.setForeground(Color.GREEN);
         table.setFont(new Font("Consolas", Font.PLAIN, 14));
-        add(scrollPane, BorderLayout.CENTER);
+        panel.add(scrollPane, BorderLayout.CENTER);
 
-        // Add hint text
-        JLabel hint = new JLabel("  Double-click any row to Visualize it!");
+        JLabel hint = new JLabel("  Double-click row to Visualize! | Double-click AGAIN for Details Tab");
         hint.setForeground(Color.GRAY);
-        add(hint, BorderLayout.NORTH);
+        panel.add(hint, BorderLayout.NORTH);
 
-        // --- CONTROL PANEL ---
+        // --- CONTROL PANEL (Moved inside Dashboard) ---
         JPanel controlPanel = new JPanel();
         controlPanel.setLayout(new BoxLayout(controlPanel, BoxLayout.Y_AXIS));
         controlPanel.setBackground(new Color(30, 30, 30));
 
-        // 1. Config
         JPanel configPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
         configPanel.setBackground(new Color(30, 30, 30));
         configPanel.setBorder(BorderFactory.createTitledBorder(null, "World Configuration", 0, 0, null, Color.WHITE));
-        widthField = createInput("Width:", "800", configPanel);
-        heightField = createInput("Height:", "600", configPanel);
-        depthField = createInput("Depth:", "800", configPanel);
+        widthField = createInput("Width:", "40", configPanel);
+        heightField = createInput("Height:", "30", configPanel);
+        depthField = createInput("Depth:", "40", configPanel);
         controlPanel.add(configPanel);
 
-        // 2. Slider
         JPanel sliderPanel = new JPanel();
         sliderPanel.setBackground(new Color(30, 30, 30));
         JLabel speedLabel = new JLabel("Time Scale: 1x");
@@ -108,7 +128,6 @@ public class Telemetry extends JFrame {
         sliderPanel.add(speedSlider);
         controlPanel.add(sliderPanel);
 
-        // 3. Buttons
         JPanel buttonPanel = new JPanel();
         buttonPanel.setBackground(new Color(30, 30, 30));
 
@@ -136,8 +155,9 @@ public class Telemetry extends JFrame {
         buttonPanel.add(stopBtn);
         controlPanel.add(buttonPanel);
 
-        add(controlPanel, BorderLayout.SOUTH);
-        setVisible(true);
+        panel.add(controlPanel, BorderLayout.SOUTH);
+
+        return panel;
     }
 
     private void handleSimSwitch(String id) {
@@ -146,10 +166,47 @@ public class Telemetry extends JFrame {
             return;
         }
 
+        // Logic: If we are ALREADY viewing this sim, open the Details Tab
+        if (id.equals(currentViewedId)) {
+            openDetailsTab(id);
+        } else {
+            // Otherwise, switch the visualizer to it
+            currentViewedId = id; // Update state
+            if (id.equals("Visual-Sim-1")) {
+                Main.instance.viewLocal();
+            } else if (activeSims.containsKey(id)) {
+                Main.instance.viewRemote(activeSims.get(id));
+            }
+        }
+    }
+
+    private void openDetailsTab(String id) {
+        // Check if tab already exists
+        int index = tabbedPane.indexOfTab("Details: " + id);
+        if (index != -1) {
+            tabbedPane.setSelectedIndex(index);
+            return;
+        }
+
+        // Gather Data Source
+        World w = null;
+        Object lock = null;
+
         if (id.equals("Visual-Sim-1")) {
-            Main.instance.viewLocal();
+            if (Main.instance != null) {
+                w = Main.instance.localWorld;
+                lock = Main.instance.localWorld; // Main locks on localWorld when viewing it
+            }
         } else if (activeSims.containsKey(id)) {
-            Main.instance.viewRemote(activeSims.get(id));
+            HeadlessSimulation sim = activeSims.get(id);
+            w = sim.world;
+            lock = sim.lock;
+        }
+
+        if (w != null) {
+            SimDetailsPanel details = new SimDetailsPanel(id, w, lock, tabbedPane);
+            tabbedPane.addTab("Details: " + id, details);
+            tabbedPane.setSelectedComponent(details);
         }
     }
 
@@ -180,12 +237,12 @@ public class Telemetry extends JFrame {
     private void launchVisual() {
         updateSettingsFromUI();
         if (Main.instance != null) {
-            // If already created but hidden, just show it
             Main.instance.viewLocal();
         } else {
             new Thread(() -> PApplet.main("com.evolution.Main")).start();
         }
         startVisualBtn.setEnabled(false);
+        currentViewedId = "Visual-Sim-1"; // Reset state
     }
 
     private void spawnHeadless() {
@@ -212,7 +269,7 @@ public class Telemetry extends JFrame {
             activeSims.remove(id);
             terminatedSims.add(id);
         } else if (id.equals("Visual-Sim-1")) {
-            hideVisual(); // Just hide it, don't kill the app
+            hideVisual();
         }
         tableModel.removeRow(row);
         rowMap.remove(id);
@@ -227,21 +284,26 @@ public class Telemetry extends JFrame {
         }
     }
 
-    public void updateStats(String simId, int pop, float avgSpd, float avgSz, float fps, String sizeStr) {
+    public void updateStats(String simId, int pop, int bac, int host, int voter, float avgVar1, float avgVar2,
+            float fps, String sizeStr) {
         if (terminatedSims.contains(simId))
             return;
         SwingUtilities.invokeLater(() -> {
             if (!rowMap.containsKey(simId)) {
                 rowMap.put(simId, tableModel.getRowCount());
-                tableModel.addRow(new Object[] { simId, pop, avgSpd, avgSz, fps, sizeStr });
+                tableModel.addRow(new Object[] { simId, pop, bac, host, voter, String.format("%.2f", avgVar1),
+                        String.format("%.2f", avgVar2), (int) fps, sizeStr });
             } else {
                 int row = rowMap.get(simId);
                 if (row < tableModel.getRowCount()) {
                     tableModel.setValueAt(pop, row, 1);
-                    tableModel.setValueAt(String.format("%.2f", avgSpd), row, 2);
-                    tableModel.setValueAt(String.format("%.2f", avgSz), row, 3);
-                    tableModel.setValueAt((int) fps, row, 4);
-                    tableModel.setValueAt(sizeStr, row, 5);
+                    tableModel.setValueAt(bac, row, 2);
+                    tableModel.setValueAt(host, row, 3);
+                    tableModel.setValueAt(voter, row, 4);
+                    tableModel.setValueAt(String.format("%.2f", avgVar1), row, 5);
+                    tableModel.setValueAt(String.format("%.2f", avgVar2), row, 6);
+                    tableModel.setValueAt((int) fps, row, 7);
+                    tableModel.setValueAt(sizeStr, row, 8);
                 }
             }
         });

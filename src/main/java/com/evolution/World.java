@@ -59,6 +59,49 @@ public class World {
         population.addAll(nextGen);
     }
 
+    // --- NEW: Enhanced Statistics ---
+    // Returns: [AvgVar1, AvgVar2, CountBac, CountHost, CountVoter]
+    public float[] getGlobalStats() {
+        float sumTrait1 = 0;
+        float sumTrait2 = 0;
+        int count = 0;
+
+        // Counters for types
+        int bacCount = 0;
+        int hostCount = 0;
+        int voterCount = 0;
+
+        for (Agent a : population) {
+            // 1. Count Types
+            if (a instanceof Bacterium)
+                bacCount++;
+            else if (a instanceof HostCell)
+                hostCount++;
+            else if (a instanceof Voter)
+                voterCount++;
+
+            // 2. Sum Traits
+            if (a.data.containsKey("virulence")) {
+                sumTrait1 += (float) a.data.get("virulence");
+            } else if (a.data.containsKey("opinion")) {
+                sumTrait1 += (float) a.data.get("opinion");
+            }
+
+            if (a.data.containsKey("health")) {
+                sumTrait2 += (float) a.data.get("health");
+            } else if (a.data.containsKey("resistance")) {
+                sumTrait2 += (float) a.data.get("resistance");
+            }
+
+            count++;
+        }
+
+        float avg1 = (count == 0) ? 0 : sumTrait1 / count;
+        float avg2 = (count == 0) ? 0 : sumTrait2 / count;
+
+        return new float[] { avg1, avg2, (float) bacCount, (float) hostCount, (float) voterCount };
+    }
+
     public void spawnRandom(AgentFactory factory, int count) {
         int spawned = 0;
         int attempts = 0;

@@ -3,20 +3,17 @@ package com.evolution;
 public class HeadlessSimulation implements Runnable {
 
     String simId;
-    public World world; // Logic is now here
+    public World world;
     Telemetry telemetry;
     boolean running = true;
-
-    // Lock is now the world object itself
     public Object lock;
 
     public HeadlessSimulation(String id, Telemetry t, int w, int h, int d) {
         this.simId = id;
         this.telemetry = t;
         this.world = new World(w, h, d);
-        this.lock = this.world; // Sync on the world data container
+        this.lock = this.world;
 
-        // Clean Spawning
         world.spawnRandom((x, y, z) -> new Bacterium(null, world, x, y, z), 40);
         world.spawnRandom((x, y, z) -> new HostCell(null, world, x, y, z), 5);
     }
@@ -42,7 +39,11 @@ public class HeadlessSimulation implements Runnable {
 
     private void report() {
         String sizeStr = world.width + "x" + world.height + "x" + world.depth;
-        telemetry.updateStats(simId, world.population.size(), 1.0f, 1.0f, 0, sizeStr);
+        float[] stats = world.getGlobalStats();
+        // Passing unpacked stats: [AvgVar1, AvgVar2, CountBac, CountHost, CountVoter]
+        // Order: id, total, bac, host, voter, avg1, avg2, fps, size
+        telemetry.updateStats(simId, world.population.size(), (int) stats[2], (int) stats[3], (int) stats[4], stats[0],
+                stats[1], 0, sizeStr);
     }
 
     public void stop() {

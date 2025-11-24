@@ -48,11 +48,8 @@ public class Main extends PApplet {
     }
 
     private void spawnLocalAgents() {
-        // 1. Biology Simulation
         localWorld.spawnRandom((x, y, z) -> new Bacterium(this, localWorld, x, y, z), 30);
         localWorld.spawnRandom((x, y, z) -> new HostCell(this, localWorld, x, y, z), 5);
-
-        // 2. Politics Simulation (Running in the same engine!)
         localWorld.spawnRandom((x, y, z) -> new Voter(this, localWorld, x, y, z), 50);
     }
 
@@ -106,7 +103,6 @@ public class Main extends PApplet {
     }
 
     private void drawScene(World world, Object lockObj, float dt) {
-        // FIX: Check remove flag
         if (selectedAgent != null && selectedAgent.remove)
             selectedAgent = null;
 
@@ -163,20 +159,82 @@ public class Main extends PApplet {
         }
         popMatrix();
 
-        // FIX: Reset selection if no agent was hit (double click empty space)
         if (checkSelection && selectedAgent != null) {
             selectedAgent = null;
         }
         checkSelection = false;
 
+        // --- HUD / LEGEND DRAWING ---
+        noLights();
+        hint(DISABLE_DEPTH_TEST);
+
         fill(255);
         textSize(14);
+        textAlign(LEFT, BASELINE);
         text("FPS: " + (int) frameRate, 20, 20);
+
+        drawLegend();
+
+        hint(ENABLE_DEPTH_TEST);
+    }
+
+    private void drawLegend() {
+        int x = 20;
+        int y = height - 140;
+
+        fill(0, 0, 0, 150);
+        noStroke();
+        rect(x - 10, y - 10, 240, 140);
+
+        textSize(12);
+        textAlign(LEFT, CENTER);
+
+        fill(255);
+        text("Bacteria (Virulence)", x, y);
+        y += 20;
+        fill(50, 255, 50);
+        rect(x, y, 15, 15);
+        fill(200);
+        text("Weak", x + 25, y + 7);
+        fill(255, 50, 50);
+        rect(x + 90, y, 15, 15);
+        fill(200);
+        text("Strong", x + 115, y + 7);
+        y += 30;
+
+        fill(255);
+        text("Host Cells (Health)", x, y);
+        y += 20;
+        fill(100, 100, 255);
+        rect(x, y, 15, 15);
+        fill(200);
+        text("Healthy", x + 25, y + 7);
+        fill(255, 100, 100);
+        rect(x + 90, y, 15, 15);
+        fill(200);
+        text("Infected", x + 115, y + 7);
+        y += 30;
+
+        fill(255);
+        text("Voters (Opinion)", x, y);
+        y += 20;
+        fill(0, 100, 255);
+        rect(x, y, 15, 15);
+        fill(200);
+        text("Left", x + 25, y + 7);
+        fill(255, 50, 0);
+        rect(x + 90, y, 15, 15);
+        fill(200);
+        text("Right", x + 115, y + 7);
     }
 
     void reportTelemetry(World w, String id) {
         String sizeStr = w.width + "x" + w.height + "x" + w.depth;
-        telemetryWindow.updateStats(id, w.population.size(), 1.0f, 1.0f, frameRate, sizeStr);
+        float[] stats = w.getGlobalStats();
+        // Passing unpacked stats: [AvgVar1, AvgVar2, CountBac, CountHost, CountVoter]
+        // Order for updateStats: id, total, bac, host, voter, avg1, avg2, fps, size
+        telemetryWindow.updateStats(id, w.population.size(), (int) stats[2], (int) stats[3], (int) stats[4], stats[0],
+                stats[1], frameRate, sizeStr);
     }
 
     public void mouseDragged() {
