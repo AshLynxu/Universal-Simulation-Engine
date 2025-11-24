@@ -1,8 +1,11 @@
 package com.evolution;
 
 public class SimSettings {
-    // Default starting values
-    public static int worldWidth = 800;
-    public static int worldHeight = 600;
-    public static int worldDepth = 800;
+    // These now represent Grid Coordinates, not Pixels
+    public static int worldWidth = 40; // 40 cells wide
+    public static int worldHeight = 30; // 30 cells high
+    public static int worldDepth = 40; // 40 cells deep
+
+    // How many pixels wide is one cell?
+    public static int CELL_SIZE = 20;
 }

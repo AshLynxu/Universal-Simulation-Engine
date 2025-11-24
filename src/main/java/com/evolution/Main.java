@@ -7,158 +7,190 @@ import java.util.List;
 
 public class Main extends PApplet {
 
+    public static Main instance;
     String simId = "Visual-Sim-1";
-    List<Agent> population;
-
-    // Reference to the singleton Telemetry window
-    // (We assume the user started the app via Telemetry)
+    List<Agent> localPopulation;
+    HeadlessSimulation watchedSim = null;
     static Telemetry telemetryWindow;
-
     Agent selectedAgent = null;
     boolean checkSelection = false;
 
-    // Dimensions loaded from SimSettings
-    int worldW, worldH, worldD;
+    // These are Grid Units
+    int gridW, gridH, gridD;
 
-    float rotX = 0, rotY = 0, zoom = 0.8f;
+    float rotX = 0, rotY = 0, zoom = 0.5f;
 
     public static void main(String[] args) {
-        // ENTRY POINT: Only start the Control Panel.
-        // The Control Panel will call PApplet.main() later.
         telemetryWindow = new Telemetry();
     }
 
     @Override
     public void settings() {
-        // We use the configured size, OR fallback to 800x600 if they entered crazy
-        // numbers
-        // Note: This sets the WINDOW size.
-        // If you want the window size to match the World Width, use
-        // SimSettings.worldWidth
-        // But usually, we keep window fixed and scale the world inside.
         size(800, 600, P3D);
     }
 
     @Override
     public void setup() {
+        instance = this;
         surface.setLocation(760, 50);
+        this.gridW = SimSettings.worldWidth;
+        this.gridH = SimSettings.worldHeight;
+        this.gridD = SimSettings.worldDepth;
+        localPopulation = new ArrayList<>();
+        spawnLocalAgents();
+    }
 
-        // Load Configuration
-        this.worldW = SimSettings.worldWidth;
-        this.worldH = SimSettings.worldHeight;
-        this.worldD = SimSettings.worldDepth;
-
-        population = new ArrayList<>();
-
+    private void spawnLocalAgents() {
         for (int i = 0; i < 40; i++) {
-            spawnRandomAgent(Bacterium.class);
+            int rx = (int) (random(gridW));
+            int ry = (int) (random(gridH));
+            int rz = (int) (random(-gridD, 0));
+            localPopulation.add(new Bacterium(this, rx, ry, rz, gridW, gridH, gridD));
         }
         for (int i = 0; i < 5; i++) {
-            spawnRandomAgent(HostCell.class);
+            int rx = (int) (random(gridW));
+            int ry = (int) (random(gridH));
+            int rz = (int) (random(-gridD, 0));
+            localPopulation.add(new HostCell(this, rx, ry, rz, gridW, gridH, gridD));
         }
     }
 
-    private void spawnRandomAgent(Class<?> type) {
-        float x = random(worldW);
-        float y = random(worldH);
-        float z = random(-worldD, 0);
+    public void viewLocal() {
+        this.watchedSim = null;
+        this.gridW = SimSettings.worldWidth;
+        this.gridH = SimSettings.worldHeight;
+        this.gridD = SimSettings.worldDepth;
+        surface.setVisible(true);
+        loop();
+        surface.setTitle("Local Visual - Discrete Grid");
+    }
 
-        if (type == Bacterium.class) {
-            population.add(new Bacterium(this, x, y, z, worldW, worldH, worldD));
-        } else if (type == HostCell.class) {
-            population.add(new HostCell(this, x, y, z, worldW, worldH, worldD));
-        }
+    public void viewRemote(HeadlessSimulation sim) {
+        this.watchedSim = sim;
+        this.gridW = sim.getWidth();
+        this.gridH = sim.getHeight();
+        this.gridD = sim.getDepth();
+        surface.setVisible(true);
+        loop();
+        surface.setTitle("WATCHING: " + sim.simId);
+    }
+
+    public void hideWindow() {
+        noLoop();
+        surface.setVisible(false);
     }
 
     @Override
     public void draw() {
         background(26, 26, 26);
-
-        if (telemetryWindow == null) {
-            // Fallback if ran directly without Telemetry
-            textSize(20);
-            text("Please run via Telemetry Class", 50, 50);
+        if (telemetryWindow == null)
             return;
+
+        List<Agent> agentsRenderList = null;
+        Object lock = this;
+
+        if (watchedSim == null) {
+            int steps = telemetryWindow.simulationSpeed;
+            for (int i = 0; i < steps; i++)
+                physicsStep();
+            agentsRenderList = localPopulation;
+            if (frameCount % 10 == 0)
+                reportTelemetry(localPopulation, simId);
+        } else {
+            lock = watchedSim.lock;
+            synchronized (lock) {
+                agentsRenderList = watchedSim.getPopulation();
+            }
         }
 
-        int steps = telemetryWindow.simulationSpeed;
-        for (int i = 0; i < steps; i++)
-            physicsStep();
+        drawScene(agentsRenderList, lock);
+    }
 
-        // Camera Logic
+    private void drawScene(List<Agent> agents, Object lockObj) {
         if (selectedAgent != null && selectedAgent.dead)
             selectedAgent = null;
 
         pushMatrix();
         lights();
 
-        // Center the camera on the configured world size
-        translate(width / 2, height / 2, -worldD / 2);
+        // Scale Factor for Rendering
+        int cellSize = SimSettings.CELL_SIZE;
+        float pixelW = gridW * cellSize;
+        float pixelH = gridH * cellSize;
+        float pixelD = gridD * cellSize;
+
+        // Center Camera
+        translate(width / 2, height / 2, -pixelD / 2);
         scale(zoom);
         rotateY(rotX);
         rotateX(rotY);
 
+        // Focus Offset
         if (selectedAgent != null) {
-            translate(-selectedAgent.pos.x, -selectedAgent.pos.y, -selectedAgent.pos.z);
+            translate(-selectedAgent.x * cellSize, -selectedAgent.y * cellSize, -selectedAgent.z * cellSize);
         } else {
-            // Center view on the world center
-            translate(-worldW / 2, -worldH / 2, worldD / 2);
+            translate(-pixelW / 2, -pixelH / 2, pixelD / 2);
         }
 
-        // Render World Bounds
+        // Draw Grid Bounds
         pushMatrix();
-        translate(worldW / 2, worldH / 2, -worldD / 2);
+        translate(pixelW / 2, pixelH / 2, -pixelD / 2);
         noFill();
-        stroke(255, 50);
-        box(worldW, worldH, worldD);
+        stroke(255, 30);
+        box(pixelW, pixelH, pixelD);
         popMatrix();
 
-        // Render Agents
-        float closestDist = 1000;
-        Agent candidate = null;
+        synchronized (lockObj) {
+            if (agents != null) {
+                float closestDist = 1000;
+                Agent candidate = null;
+                try {
+                    for (Agent a : agents) {
+                        a.display(this);
 
-        for (Agent a : population) {
-            a.display();
-            if (checkSelection) {
-                float sx = screenX(a.pos.x, a.pos.y, a.pos.z);
-                float sy = screenY(a.pos.x, a.pos.y, a.pos.z);
-                float d = dist(mouseX, mouseY, sx, sy);
-                if (d < 50 && d < closestDist) {
-                    closestDist = d;
-                    candidate = a;
+                        // Selection Logic (Discrete)
+                        if (checkSelection) {
+                            float sx = screenX(a.x * cellSize, a.y * cellSize, a.z * cellSize);
+                            float sy = screenY(a.x * cellSize, a.y * cellSize, a.z * cellSize);
+                            float d = dist(mouseX, mouseY, sx, sy);
+                            if (d < 50 && d < closestDist) {
+                                closestDist = d;
+                                candidate = a;
+                            }
+                        }
+
+                        if (a == selectedAgent) {
+                            pushMatrix();
+                            translate(a.x * cellSize, a.y * cellSize, a.z * cellSize);
+                            noFill();
+                            stroke(255, 255, 0);
+                            box(cellSize * 1.8f);
+                            popMatrix();
+                        }
+                    }
+                } catch (Exception e) {
+                }
+
+                if (checkSelection) {
+                    selectedAgent = candidate;
+                    checkSelection = false;
                 }
             }
-            if (a == selectedAgent) {
-                pushMatrix();
-                translate(a.pos.x, a.pos.y, a.pos.z);
-                noFill();
-                stroke(255, 255, 0);
-                box(a.getSize() * 2.5f);
-                popMatrix();
-            }
-        }
-        if (checkSelection) {
-            selectedAgent = candidate;
-            checkSelection = false;
         }
         popMatrix();
 
-        // HUD
         if (selectedAgent != null) {
             fill(255, 255, 0);
             textSize(16);
-            text("TARGET LOCKED", 20, height - 30);
+            text("LOCKED: " + selectedAgent.x + "," + selectedAgent.y + "," + selectedAgent.z, 20, height - 30);
         }
-
-        if (frameCount % 10 == 0)
-            reportTelemetry();
     }
 
     private void physicsStep() {
         List<Agent> nextGen = new ArrayList<>();
         List<Agent> deaths = new ArrayList<>();
-        for (Agent a : population) {
-            a.update(population);
+        for (Agent a : localPopulation) {
+            a.update(localPopulation);
             if (!a.offspring.isEmpty()) {
                 nextGen.addAll(a.offspring);
                 a.offspring.clear();
@@ -166,25 +198,15 @@ public class Main extends PApplet {
             if (a.dead)
                 deaths.add(a);
         }
-        population.removeAll(deaths);
-        population.addAll(nextGen);
+        localPopulation.removeAll(deaths);
+        localPopulation.addAll(nextGen);
     }
 
-    void reportTelemetry() {
-        float totalSpeed = 0;
-        float totalSize = 0;
-        for (Agent a : population) {
-            totalSpeed += a.getSpeed();
-            totalSize += a.getSize();
-        }
-        float avgSpeed = population.isEmpty() ? 0 : totalSpeed / population.size();
-        float avgSize = population.isEmpty() ? 0 : totalSize / population.size();
-
-        String sizeStr = worldW + "x" + worldH + "x" + worldD;
-        telemetryWindow.updateStats(simId, population.size(), avgSpeed, avgSize, frameRate, sizeStr);
+    void reportTelemetry(List<Agent> agents, String id) {
+        String sizeStr = gridW + "x" + gridH + "x" + gridD;
+        telemetryWindow.updateStats(id, agents.size(), 1.0f, 1.0f, frameRate, sizeStr);
     }
 
-    // Input handlers...
     public void mouseDragged() {
         rotX += (mouseX - pmouseX) * 0.01f;
         rotY -= (mouseY - pmouseY) * 0.01f;
