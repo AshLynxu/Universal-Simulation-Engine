@@ -12,7 +12,6 @@ public class HostCell extends Agent {
         super(p, world, x, y, z);
         this.data.put("resistance", (float) (Math.random() * 100));
         this.data.put("health", 100.0f);
-
         this.behaviors.add(new HostBehavior());
     }
 
@@ -45,7 +44,6 @@ public class HostCell extends Agent {
             float res = (float) data.get("resistance");
             renderer.fill(100, 100, 155 + res, 200);
         }
-
         renderer.box(scale * 1.5f);
         renderer.popMatrix();
     }
@@ -62,9 +60,8 @@ public class HostCell extends Agent {
                     infectionLoad++;
                 hp -= (infectionLoad * 0.5);
                 me.data.put("health", hp);
-
                 if (hp <= 0) {
-                    me.remove = true; // Burst
+                    me.remove = true;
                     int count = Math.max(5, infectionLoad);
                     for (int i = 0; i < count; i++) {
                         me.spawnQueue.add(new Bacterium(p, world, x, y, z));

@@ -11,7 +11,7 @@ public abstract class Agent {
     protected PApplet p;
     protected World world;
 
-    // Spatial Data
+    // Universal Spatial Data
     public int x, y, z;
     public PVector visualPos;
     protected int boundsX, boundsY, boundsZ;
@@ -20,10 +20,10 @@ public abstract class Agent {
     protected List<Behavior> behaviors = new ArrayList<>();
 
     // --- The Universal State ---
-    // Stores "health", "opinion", "velocity", "DNA", etc.
+    // Stores "health", "virulence", "opinion", "affinity", etc.
     public HashMap<String, Object> data = new HashMap<>();
 
-    // --- Generic Action Queue ---
+    // --- Generic Lifecycle Flags ---
     public boolean remove = false; // Replaces 'dead'
     public List<Agent> spawnQueue = new ArrayList<>(); // Replaces 'offspring'
 
@@ -33,7 +33,6 @@ public abstract class Agent {
         this.x = x;
         this.y = y;
         this.z = z;
-
         this.boundsX = world.width;
         this.boundsY = world.height;
         this.boundsZ = world.depth;
@@ -42,7 +41,7 @@ public abstract class Agent {
         this.visualPos = new PVector(x * scale, y * scale, z * scale);
     }
 
-    // Run all behaviors (Physics, Biology, Politics, etc.)
+    // Run all attached behaviors (Physics, Biology, Politics, etc.)
     public void update() {
         for (Behavior b : behaviors) {
             b.apply(this, world);
@@ -51,14 +50,14 @@ public abstract class Agent {
 
     public abstract void display(PApplet renderer, float dt);
 
-    // --- Helper Actions ---
+    // --- Shared Actions ---
 
     public void move(int dx, int dy, int dz) {
         int nx = x + dx;
         int ny = y + dy;
         int nz = z + dz;
 
-        // Bounce/Clamp logic
+        // Clamp/Bounce logic
         if (nx < 0)
             nx = 0;
         if (nx >= boundsX)

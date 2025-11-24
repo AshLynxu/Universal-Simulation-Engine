@@ -19,8 +19,6 @@ public class Voter extends Agent {
     @Override
     public void display(PApplet renderer, float dt) {
         float scale = SimSettings.CELL_SIZE;
-
-        // Visual Smoothing
         PVector target = new PVector(x * scale, y * scale, z * scale);
         float smoothFactor = 1.0f - (float) Math.exp(-10.0f * dt);
         visualPos.x += (target.x - visualPos.x) * smoothFactor;
@@ -31,7 +29,7 @@ public class Voter extends Agent {
         renderer.translate(visualPos.x, visualPos.y, visualPos.z);
         renderer.noStroke();
 
-        // Color logic: Blue vs Red based on opinion
+        // Color based on Opinion
         float op = (float) data.get("opinion");
         if (op < 0) {
             renderer.fill(0, 100, 255, 100 + Math.abs(op) * 155); // Blue
@@ -43,18 +41,21 @@ public class Voter extends Agent {
         renderer.popMatrix();
     }
 
-    // --- Behavior: "I want to be near people who agree with me" ---
+    // Logic: Move towards like-minded people
     class SocialClustering implements Behavior {
         @Override
         public void apply(Agent me, World world) {
-            if (Math.random() > 0.3)
-                return; // Don't move every frame
+            // Random movement to prevent freezing and encourage mixing
+            if (Math.random() < 0.1) {
+                me.moveRandom();
+                return;
+            }
 
             float myOp = (float) me.data.get("opinion");
             int bestDx = 0, bestDy = 0, bestDz = 0;
             float bestComfort = -999;
 
-            // Scan neighbors (3x3x3 block)
+            // Check all 6 directions + stay still
             int[][] dirs = { { 0, 0, 0 }, { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 },
                     { 0, 0, -1 } };
 
@@ -63,20 +64,18 @@ public class Voter extends Agent {
                 int ty = me.y + d[1];
                 int tz = me.z + d[2];
 
-                // Rate this spot
                 float comfort = 0;
                 for (Agent a : world.population) {
                     if (a == me)
                         continue;
 
-                    // Check distance (Manhattan < 3)
+                    // Check local neighborhood
                     if (Math.abs(tx - a.x) + Math.abs(ty - a.y) + Math.abs(tz - a.z) < 3) {
-                        // Only react if they have an opinion (ignore Bacteria)
                         if (a.data.containsKey("opinion")) {
                             float otherOp = (float) a.data.get("opinion");
                             float diff = Math.abs(myOp - otherOp);
 
-                            // Similar = Comfort, Different = Discomfort
+                            // If similar (diff < 0.5), we like it. If opposite, we hate it.
                             if (diff < 0.5)
                                 comfort += 1.0;
                             else

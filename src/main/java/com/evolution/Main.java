@@ -52,7 +52,7 @@ public class Main extends PApplet {
         localWorld.spawnRandom((x, y, z) -> new Bacterium(this, localWorld, x, y, z), 30);
         localWorld.spawnRandom((x, y, z) -> new HostCell(this, localWorld, x, y, z), 5);
 
-        // 2. Politics Simulation (Same Engine!)
+        // 2. Politics Simulation (Running in the same engine!)
         localWorld.spawnRandom((x, y, z) -> new Voter(this, localWorld, x, y, z), 50);
     }
 
@@ -106,6 +106,7 @@ public class Main extends PApplet {
     }
 
     private void drawScene(World world, Object lockObj, float dt) {
+        // FIX: Check remove flag
         if (selectedAgent != null && selectedAgent.remove)
             selectedAgent = null;
 
@@ -161,6 +162,11 @@ public class Main extends PApplet {
             }
         }
         popMatrix();
+
+        // FIX: Reset selection if no agent was hit (double click empty space)
+        if (checkSelection && selectedAgent != null) {
+            selectedAgent = null;
+        }
         checkSelection = false;
 
         fill(255);

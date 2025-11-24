@@ -34,16 +34,17 @@ public class World {
         List<Agent> nextGen = new ArrayList<>();
         List<Agent> deaths = new ArrayList<>();
 
+        // 1. Rebuild Occupancy Map
         occupied.clear();
         for (Agent a : population) {
             if (!a.remove)
                 registerPosition(a.x, a.y, a.z);
         }
 
-        // Iterate safely
+        // 2. Run Logic
         for (int i = 0; i < population.size(); i++) {
             Agent a = population.get(i);
-            a.update(); // Runs all generic behaviors
+            a.update(); // Runs behaviors
 
             if (!a.spawnQueue.isEmpty()) {
                 nextGen.addAll(a.spawnQueue);
@@ -53,6 +54,7 @@ public class World {
                 deaths.add(a);
         }
 
+        // 3. Cleanup
         population.removeAll(deaths);
         population.addAll(nextGen);
     }
