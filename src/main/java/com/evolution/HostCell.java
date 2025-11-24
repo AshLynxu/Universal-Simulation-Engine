@@ -1,6 +1,7 @@
 package com.evolution;
 
 import processing.core.PApplet;
+import processing.core.PVector;
 import java.util.List;
 
 public class HostCell extends Agent {
@@ -14,8 +15,6 @@ public class HostCell extends Agent {
 
     @Override
     public void update(List<Agent> others) {
-        // Hosts move slower? Or maybe stay still in discrete space?
-        // Let's make them move very rarely
         if (Math.random() < 0.1)
             moveRandom();
 
@@ -32,7 +31,6 @@ public class HostCell extends Agent {
         this.dead = true;
         int count = Math.max(5, infectionLoad);
         for (int i = 0; i < count; i++) {
-            // Spawn neighbors
             offspring.add(new Bacterium(p, x, y, z, boundsX, boundsY, boundsZ));
         }
     }
@@ -47,11 +45,18 @@ public class HostCell extends Agent {
     }
 
     @Override
-    public void display(PApplet renderer) {
+    public void display(PApplet renderer, float dt) {
         float scale = SimSettings.CELL_SIZE;
+        PVector target = new PVector(x * scale, y * scale, z * scale);
+
+        // Time-Based Smoothing
+        float smoothFactor = 1.0f - (float) Math.exp(-10.0f * dt);
+        visualPos.x += (target.x - visualPos.x) * smoothFactor;
+        visualPos.y += (target.y - visualPos.y) * smoothFactor;
+        visualPos.z += (target.z - visualPos.z) * smoothFactor;
 
         renderer.pushMatrix();
-        renderer.translate(x * scale, y * scale, z * scale);
+        renderer.translate(visualPos.x, visualPos.y, visualPos.z);
         renderer.noStroke();
 
         if (infectionLoad > 0) {
@@ -61,7 +66,6 @@ public class HostCell extends Agent {
             renderer.fill(100, 100, brightness, 200);
         }
 
-        // Hosts look like big cubes
         renderer.box(scale * 1.5f);
         renderer.popMatrix();
     }

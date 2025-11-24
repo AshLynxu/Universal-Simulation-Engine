@@ -2,6 +2,7 @@ package com.evolution;
 
 import processing.core.PApplet;
 import processing.event.MouseEvent;
+import processing.opengl.PJOGL;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -15,10 +16,13 @@ public class Main extends PApplet {
     Agent selectedAgent = null;
     boolean checkSelection = false;
 
-    // These are Grid Units
     int gridW, gridH, gridD;
-
     float rotX = 0, rotY = 0, zoom = 0.5f;
+
+    // --- PHYSICS TIME VARIABLES ---
+    long lastTime = 0;
+    double accumulator = 0;
+    final double NS_PER_TICK = 1_000_000_000.0 / 60.0;
 
     public static void main(String[] args) {
         telemetryWindow = new Telemetry();
@@ -33,6 +37,14 @@ public class Main extends PApplet {
     public void setup() {
         instance = this;
         surface.setLocation(760, 50);
+
+        frameRate(2000);
+        PJOGL pgl = (PJOGL) beginPGL();
+        pgl.gl.setSwapInterval(0);
+        endPGL();
+
+        lastTime = System.nanoTime();
+
         this.gridW = SimSettings.worldWidth;
         this.gridH = SimSettings.worldHeight;
         this.gridD = SimSettings.worldDepth;
@@ -89,10 +101,24 @@ public class Main extends PApplet {
         List<Agent> agentsRenderList = null;
         Object lock = this;
 
+        long now = System.nanoTime();
+        // Calculate Delta Time in Seconds for Rendering Smoothing
+        float dt = (float) ((now - lastTime) / 1_000_000_000.0);
+
+        // Physics Accumulator Logic
         if (watchedSim == null) {
-            int steps = telemetryWindow.simulationSpeed;
-            for (int i = 0; i < steps; i++)
+            double frameTime = (now - lastTime);
+            lastTime = now;
+
+            if (frameTime > 250_000_000)
+                frameTime = 250_000_000;
+            accumulator += frameTime * telemetryWindow.simulationSpeed;
+
+            while (accumulator >= NS_PER_TICK) {
                 physicsStep();
+                accumulator -= NS_PER_TICK;
+            }
+
             agentsRenderList = localPopulation;
             if (frameCount % 10 == 0)
                 reportTelemetry(localPopulation, simId);
@@ -101,38 +127,36 @@ public class Main extends PApplet {
             synchronized (lock) {
                 agentsRenderList = watchedSim.getPopulation();
             }
+            lastTime = now;
         }
 
-        drawScene(agentsRenderList, lock);
+        drawScene(agentsRenderList, lock, dt);
     }
 
-    private void drawScene(List<Agent> agents, Object lockObj) {
+    // Updated: Accepts dt
+    private void drawScene(List<Agent> agents, Object lockObj, float dt) {
         if (selectedAgent != null && selectedAgent.dead)
             selectedAgent = null;
 
         pushMatrix();
         lights();
 
-        // Scale Factor for Rendering
         int cellSize = SimSettings.CELL_SIZE;
         float pixelW = gridW * cellSize;
         float pixelH = gridH * cellSize;
         float pixelD = gridD * cellSize;
 
-        // Center Camera
         translate(width / 2, height / 2, -pixelD / 2);
         scale(zoom);
         rotateY(rotX);
         rotateX(rotY);
 
-        // Focus Offset
         if (selectedAgent != null) {
-            translate(-selectedAgent.x * cellSize, -selectedAgent.y * cellSize, -selectedAgent.z * cellSize);
+            translate(-selectedAgent.visualPos.x, -selectedAgent.visualPos.y, -selectedAgent.visualPos.z);
         } else {
             translate(-pixelW / 2, -pixelH / 2, pixelD / 2);
         }
 
-        // Draw Grid Bounds
         pushMatrix();
         translate(pixelW / 2, pixelH / 2, -pixelD / 2);
         noFill();
@@ -146,12 +170,12 @@ public class Main extends PApplet {
                 Agent candidate = null;
                 try {
                     for (Agent a : agents) {
-                        a.display(this);
+                        // Pass dt to agent for smooth lerping
+                        a.display(this, dt);
 
-                        // Selection Logic (Discrete)
                         if (checkSelection) {
-                            float sx = screenX(a.x * cellSize, a.y * cellSize, a.z * cellSize);
-                            float sy = screenY(a.x * cellSize, a.y * cellSize, a.z * cellSize);
+                            float sx = screenX(a.visualPos.x, a.visualPos.y, a.visualPos.z);
+                            float sy = screenY(a.visualPos.x, a.visualPos.y, a.visualPos.z);
                             float d = dist(mouseX, mouseY, sx, sy);
                             if (d < 50 && d < closestDist) {
                                 closestDist = d;
@@ -161,7 +185,7 @@ public class Main extends PApplet {
 
                         if (a == selectedAgent) {
                             pushMatrix();
-                            translate(a.x * cellSize, a.y * cellSize, a.z * cellSize);
+                            translate(a.visualPos.x, a.visualPos.y, a.visualPos.z);
                             noFill();
                             stroke(255, 255, 0);
                             box(cellSize * 1.8f);
@@ -184,6 +208,10 @@ public class Main extends PApplet {
             textSize(16);
             text("LOCKED: " + selectedAgent.x + "," + selectedAgent.y + "," + selectedAgent.z, 20, height - 30);
         }
+
+        fill(255);
+        textSize(12);
+        text("FPS: " + (int) frameRate, 20, 20);
     }
 
     private void physicsStep() {

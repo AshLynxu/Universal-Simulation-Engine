@@ -1,6 +1,7 @@
 package com.evolution;
 
 import processing.core.PApplet;
+import processing.core.PVector; // Need PVector for visual interpolation
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -8,10 +9,12 @@ import java.util.List;
 public abstract class Agent {
     protected PApplet p;
 
-    // Discrete Coordinates
+    // Discrete Logic Coordinates
     public int x, y, z;
 
-    // Bounds (in grid cells)
+    // Smooth Visual Coordinates (for rendering only)
+    public PVector visualPos;
+
     protected int boundsX, boundsY, boundsZ;
 
     public float health = 100;
@@ -28,35 +31,32 @@ public abstract class Agent {
         this.boundsX = w;
         this.boundsY = h;
         this.boundsZ = d;
+
+        // Initialize visual pos to actual start pos (scaled)
+        float scale = SimSettings.CELL_SIZE;
+        this.visualPos = new PVector(x * scale, y * scale, z * scale);
     }
 
-    // Discrete Random Walk
     public void moveRandom() {
-        // Pick a direction: -1, 0, or 1
         int dx = (int) (Math.random() * 3) - 1;
         int dy = (int) (Math.random() * 3) - 1;
         int dz = (int) (Math.random() * 3) - 1;
 
-        // Apply Move
         x += dx;
         y += dy;
         z += dz;
-
         checkBounds();
     }
 
     protected void checkBounds() {
-        // Clamp to grid
         if (x < 0)
             x = 0;
         if (x >= boundsX)
             x = boundsX - 1;
-
         if (y < 0)
             y = 0;
         if (y >= boundsY)
             y = boundsY - 1;
-
         if (z > 0)
             z = 0;
         if (z <= -boundsZ)
@@ -65,16 +65,15 @@ public abstract class Agent {
 
     public abstract void update(List<Agent> others);
 
-    public abstract void display(PApplet renderer);
+    public abstract void display(PApplet renderer, float dt);
 
-    // Helper to calculate discrete distance
     public float dist(Agent other) {
         return (float) Math.sqrt(Math.pow(x - other.x, 2) + Math.pow(y - other.y, 2) + Math.pow(z - other.z, 2));
     }
 
     public float getSpeed() {
         return 1.0f;
-    } // Constant speed in discrete space
+    }
 
     public float getSize() {
         return 1.0f;

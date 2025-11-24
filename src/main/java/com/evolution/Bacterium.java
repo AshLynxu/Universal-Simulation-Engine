@@ -1,6 +1,7 @@
 package com.evolution;
 
 import processing.core.PApplet;
+import processing.core.PVector;
 import java.util.List;
 
 public class Bacterium extends Agent {
@@ -12,14 +13,9 @@ public class Bacterium extends Agent {
 
     @Override
     public void update(List<Agent> others) {
-        // Move randomly (Brownian motion)
         moveRandom();
-
-        // Check for collision with Host (Same Grid Cell)
         for (Agent other : others) {
             if (other instanceof HostCell && !other.dead) {
-                // Discrete Collision: Are we in the same cell?
-                // Or very close (neighboring cell)
                 if (this.dist(other) <= 1.5) {
                     interactWithHost((HostCell) other);
                     if (this.dead)
@@ -34,22 +30,28 @@ public class Bacterium extends Agent {
         if (host.tryInfect(myVirulence)) {
             this.dead = true;
         }
-        // No bounce logic needed in discrete space, we just stay there
     }
 
     @Override
-    public void display(PApplet renderer) {
+    public void display(PApplet renderer, float dt) {
         float scale = SimSettings.CELL_SIZE;
+        PVector target = new PVector(x * scale, y * scale, z * scale);
+
+        // --- TIME-BASED SMOOTHING ---
+        // Slide speed factor: 10.0 means it covers distance in ~0.3 seconds
+        float smoothFactor = 1.0f - (float) Math.exp(-10.0f * dt);
+
+        // Linear Interpolation relative to time, not frames
+        visualPos.x += (target.x - visualPos.x) * smoothFactor;
+        visualPos.y += (target.y - visualPos.y) * smoothFactor;
+        visualPos.z += (target.z - visualPos.z) * smoothFactor;
 
         renderer.pushMatrix();
-        // Scale grid coordinates to screen pixels
-        renderer.translate(x * scale, y * scale, z * scale);
+        renderer.translate(visualPos.x, visualPos.y, visualPos.z);
         renderer.noStroke();
 
         float v = properties.get("virulence");
         renderer.fill(v * 2.5f, 255 - (v * 2), 100);
-
-        // Draw slightly smaller than a full cell
         renderer.box(scale * 0.6f);
         renderer.popMatrix();
     }
