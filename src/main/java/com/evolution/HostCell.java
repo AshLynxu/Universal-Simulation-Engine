@@ -2,8 +2,6 @@ package com.evolution;
 
 import processing.core.PApplet;
 import processing.core.PVector;
-import java.util.List;
-
 import com.evolution.core.SimSettings;
 
 public class HostCell extends Agent {
@@ -12,34 +10,15 @@ public class HostCell extends Agent {
 
     public HostCell(PApplet p, World world, int x, int y, int z) {
         super(p, world, x, y, z);
-        this.properties.put("resistance", (float) (Math.random() * 100));
-    }
+        this.data.put("resistance", (float) (Math.random() * 100));
+        this.data.put("health", 100.0f);
 
-    @Override
-    public void update(List<Agent> others) {
-        if (Math.random() < 0.1)
-            moveRandom();
-
-        if (infectionLoad > 0) {
-            if (Math.random() < 0.05 * infectionLoad)
-                infectionLoad++;
-            health -= (infectionLoad * 0.5);
-            if (health <= 0)
-                dieAndBurst();
-        }
-    }
-
-    private void dieAndBurst() {
-        this.dead = true;
-        int count = Math.max(5, infectionLoad);
-        for (int i = 0; i < count; i++) {
-            offspring.add(new Bacterium(p, world, x, y, z));
-        }
+        this.behaviors.add(new HostBehavior());
     }
 
     public boolean tryInfect(float virulence) {
-        float resistance = properties.get("resistance");
-        if (virulence + Math.random() * 20 > resistance) {
+        float res = (float) data.get("resistance");
+        if (virulence + Math.random() * 20 > res) {
             infectionLoad++;
             return true;
         }
@@ -63,11 +42,35 @@ public class HostCell extends Agent {
         if (infectionLoad > 0) {
             renderer.fill(255, 100 - infectionLoad * 5, 100);
         } else {
-            float brightness = 155 + properties.get("resistance");
-            renderer.fill(100, 100, brightness, 200);
+            float res = (float) data.get("resistance");
+            renderer.fill(100, 100, 155 + res, 200);
         }
 
         renderer.box(scale * 1.5f);
         renderer.popMatrix();
+    }
+
+    class HostBehavior implements Behavior {
+        @Override
+        public void apply(Agent me, World world) {
+            if (Math.random() < 0.1)
+                me.moveRandom();
+
+            float hp = (float) me.data.get("health");
+            if (infectionLoad > 0) {
+                if (Math.random() < 0.05 * infectionLoad)
+                    infectionLoad++;
+                hp -= (infectionLoad * 0.5);
+                me.data.put("health", hp);
+
+                if (hp <= 0) {
+                    me.remove = true; // Burst
+                    int count = Math.max(5, infectionLoad);
+                    for (int i = 0; i < count; i++) {
+                        me.spawnQueue.add(new Bacterium(p, world, x, y, z));
+                    }
+                }
+            }
+        }
     }
 }

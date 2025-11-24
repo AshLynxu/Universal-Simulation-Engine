@@ -7,8 +7,6 @@ import java.util.Set;
 
 public class World {
     public int width, height, depth;
-
-    // The Data - We lock on 'this' object for thread safety
     public List<Agent> population;
     public Set<String> occupied;
 
@@ -28,39 +26,30 @@ public class World {
         occupied.add(posKey(x, y, z));
     }
 
-    public void unregisterPosition(int x, int y, int z) {
-        occupied.remove(posKey(x, y, z));
-    }
-
     private String posKey(int x, int y, int z) {
         return x + "," + y + "," + z;
     }
 
-    // Centralized Physics Step
     public void update() {
         List<Agent> nextGen = new ArrayList<>();
         List<Agent> deaths = new ArrayList<>();
 
-        // We rebuild the occupancy map every frame if agents move,
-        // OR we let agents update it. Rebuilding is safer for consistency.
         occupied.clear();
         for (Agent a : population) {
-            if (!a.dead)
+            if (!a.remove)
                 registerPosition(a.x, a.y, a.z);
         }
 
-        // Update Agents
-        // We iterate a copy or index to avoid concurrent mod exceptions if logic is
-        // complex
+        // Iterate safely
         for (int i = 0; i < population.size(); i++) {
             Agent a = population.get(i);
-            a.update(population);
+            a.update(); // Runs all generic behaviors
 
-            if (!a.offspring.isEmpty()) {
-                nextGen.addAll(a.offspring);
-                a.offspring.clear();
+            if (!a.spawnQueue.isEmpty()) {
+                nextGen.addAll(a.spawnQueue);
+                a.spawnQueue.clear();
             }
-            if (a.dead)
+            if (a.remove)
                 deaths.add(a);
         }
 
@@ -68,7 +57,6 @@ public class World {
         population.addAll(nextGen);
     }
 
-    // Safe Spawning Logic
     public void spawnRandom(AgentFactory factory, int count) {
         int spawned = 0;
         int attempts = 0;
@@ -87,7 +75,6 @@ public class World {
         }
     }
 
-    // Functional Interface for spawning
     public interface AgentFactory {
         Agent create(int x, int y, int z);
     }

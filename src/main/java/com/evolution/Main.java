@@ -3,25 +3,19 @@ package com.evolution;
 import processing.core.PApplet;
 import processing.event.MouseEvent;
 import processing.opengl.PJOGL;
-// import java.util.List;
-
 import com.evolution.core.SimSettings;
 
 public class Main extends PApplet {
 
     public static Main instance;
     String simId = "Visual-Sim-1";
-
-    // REFACTOR: Use World object instead of raw lists/grids
     World localWorld;
-
     HeadlessSimulation watchedSim = null;
     static Telemetry telemetryWindow;
     Agent selectedAgent = null;
     boolean checkSelection = false;
 
-    float rotX = 0, rotY = 0, zoom = 0.5f;
-
+    float rotX = -0.5f, rotY = 0.5f, zoom = 0.5f;
     long lastTime = 0;
     double accumulator = 0;
     final double NS_PER_TICK = 1_000_000_000.0 / 60.0;
@@ -40,36 +34,38 @@ public class Main extends PApplet {
         instance = this;
         surface.setLocation(760, 50);
 
+        if (telemetryWindow == null)
+            telemetryWindow = new Telemetry();
+
         frameRate(2000);
         PJOGL pgl = (PJOGL) beginPGL();
         pgl.gl.setSwapInterval(0);
         endPGL();
 
         lastTime = System.nanoTime();
-
-        // Init World
         localWorld = new World(SimSettings.worldWidth, SimSettings.worldHeight, SimSettings.worldDepth);
         spawnLocalAgents();
     }
 
     private void spawnLocalAgents() {
-        // Clean spawning via World class
-        localWorld.spawnRandom((x, y, z) -> new Bacterium(this, localWorld, x, y, z), 40);
+        // 1. Biology Simulation
+        localWorld.spawnRandom((x, y, z) -> new Bacterium(this, localWorld, x, y, z), 30);
         localWorld.spawnRandom((x, y, z) -> new HostCell(this, localWorld, x, y, z), 5);
+
+        // 2. Politics Simulation (Same Engine!)
+        localWorld.spawnRandom((x, y, z) -> new Voter(this, localWorld, x, y, z), 50);
     }
 
     public void viewLocal() {
         this.watchedSim = null;
         surface.setVisible(true);
         loop();
-        surface.setTitle("Local Visual - Discrete Grid");
     }
 
     public void viewRemote(HeadlessSimulation sim) {
         this.watchedSim = sim;
         surface.setVisible(true);
         loop();
-        surface.setTitle("WATCHING: " + sim.simId);
     }
 
     public void hideWindow() {
@@ -79,41 +75,38 @@ public class Main extends PApplet {
 
     @Override
     public void draw() {
-        background(26, 26, 26);
-        if (telemetryWindow == null)
-            return;
+        background(30, 30, 35);
+        int speed = (telemetryWindow != null) ? telemetryWindow.simulationSpeed : 1;
 
-        // Determine which world we are rendering
         World activeWorld = (watchedSim != null) ? watchedSim.world : localWorld;
-        Object lock = (watchedSim != null) ? watchedSim.world : localWorld; // Lock on the world object
+        Object lock = (watchedSim != null) ? watchedSim.world : localWorld;
 
         long now = System.nanoTime();
         float dt = (float) ((now - lastTime) / 1_000_000_000.0);
 
-        // Physics Logic
         if (watchedSim == null) {
             double frameTime = (now - lastTime);
             lastTime = now;
             if (frameTime > 250_000_000)
                 frameTime = 250_000_000;
-            accumulator += frameTime * telemetryWindow.simulationSpeed;
+            accumulator += frameTime * speed;
 
             while (accumulator >= NS_PER_TICK) {
-                localWorld.update(); // Delegate to World
+                localWorld.update();
                 accumulator -= NS_PER_TICK;
             }
 
-            if (frameCount % 10 == 0)
+            if (frameCount % 10 == 0 && telemetryWindow != null)
                 reportTelemetry(localWorld, simId);
         } else {
-            lastTime = now; // Keep timer synced for interpolation
+            lastTime = now;
         }
 
         drawScene(activeWorld, lock, dt);
     }
 
     private void drawScene(World world, Object lockObj, float dt) {
-        if (selectedAgent != null && selectedAgent.dead)
+        if (selectedAgent != null && selectedAgent.remove)
             selectedAgent = null;
 
         pushMatrix();
@@ -126,8 +119,8 @@ public class Main extends PApplet {
 
         translate(width / 2, height / 2, -pixelD / 2);
         scale(zoom);
-        rotateY(rotX);
-        rotateX(rotY);
+        rotateX(rotX);
+        rotateY(rotY);
 
         if (selectedAgent != null) {
             translate(-selectedAgent.visualPos.x, -selectedAgent.visualPos.y, -selectedAgent.visualPos.z);
@@ -138,57 +131,40 @@ public class Main extends PApplet {
         pushMatrix();
         translate(pixelW / 2, pixelH / 2, -pixelD / 2);
         noFill();
-        stroke(255, 30);
+        stroke(100);
         box(pixelW, pixelH, pixelD);
         popMatrix();
 
         synchronized (lockObj) {
-            // Iterate over population safely
             if (world.population != null) {
-                float closestDist = 1000;
-                Agent candidate = null;
-                try {
-                    for (Agent a : world.population) {
-                        a.display(this, dt);
+                for (Agent a : world.population) {
+                    a.display(this, dt);
 
-                        if (checkSelection) {
-                            float sx = screenX(a.visualPos.x, a.visualPos.y, a.visualPos.z);
-                            float sy = screenY(a.visualPos.x, a.visualPos.y, a.visualPos.z);
-                            float d = dist(mouseX, mouseY, sx, sy);
-                            if (d < 50 && d < closestDist) {
-                                closestDist = d;
-                                candidate = a;
-                            }
-                        }
-
-                        if (a == selectedAgent) {
-                            pushMatrix();
-                            translate(a.visualPos.x, a.visualPos.y, a.visualPos.z);
-                            noFill();
-                            stroke(255, 255, 0);
-                            box(cellSize * 1.8f);
-                            popMatrix();
+                    if (checkSelection) {
+                        float sx = screenX(a.visualPos.x, a.visualPos.y, a.visualPos.z);
+                        float sy = screenY(a.visualPos.x, a.visualPos.y, a.visualPos.z);
+                        if (dist(mouseX, mouseY, sx, sy) < 30) {
+                            selectedAgent = a;
+                            checkSelection = false;
                         }
                     }
-                } catch (Exception e) {
-                } // Catch concurrent mod during rendering
 
-                if (checkSelection) {
-                    selectedAgent = candidate;
-                    checkSelection = false;
+                    if (a == selectedAgent) {
+                        pushMatrix();
+                        translate(a.visualPos.x, a.visualPos.y, a.visualPos.z);
+                        noFill();
+                        stroke(255, 255, 0);
+                        box(cellSize * 1.8f);
+                        popMatrix();
+                    }
                 }
             }
         }
         popMatrix();
-
-        if (selectedAgent != null) {
-            fill(255, 255, 0);
-            textSize(16);
-            text("LOCKED: " + selectedAgent.x + "," + selectedAgent.y + "," + selectedAgent.z, 20, height - 30);
-        }
+        checkSelection = false;
 
         fill(255);
-        textSize(12);
+        textSize(14);
         text("FPS: " + (int) frameRate, 20, 20);
     }
 
@@ -198,12 +174,12 @@ public class Main extends PApplet {
     }
 
     public void mouseDragged() {
-        rotX += (mouseX - pmouseX) * 0.01f;
-        rotY -= (mouseY - pmouseY) * 0.01f;
+        rotY += (mouseX - pmouseX) * 0.01f;
+        rotX -= (mouseY - pmouseY) * 0.01f;
     }
 
     public void mouseWheel(MouseEvent event) {
-        zoom -= event.getCount() * 0.1f;
+        zoom -= event.getCount() * 0.05f;
         zoom = constrain(zoom, 0.1f, 5.0f);
     }
 
