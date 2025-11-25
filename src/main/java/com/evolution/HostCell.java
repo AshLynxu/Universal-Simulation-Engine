@@ -11,6 +11,9 @@ public class HostCell extends Agent {
     final int GLOBAL_CAP = 1000;
     int offset;
 
+    // NEW: Stress tracking
+    boolean underAttack = false;
+
     public HostCell(PApplet p, World world, int x, int y, int z) {
         super(p, world, x, y, z);
         this.data.put("resistance", (float) (Math.random() * 100));
@@ -21,9 +24,11 @@ public class HostCell extends Agent {
 
     public boolean tryInfect(float virulence) {
         float res = (float) data.get("resistance");
-        if (virulence + Math.random() * 20 > res) {
+        if (virulence + Math.random() * 30 > res) {
             infectionLoad++;
             this.data.put("viral_rna", virulence);
+            // Mark as under attack!
+            this.underAttack = true;
             return true;
         }
         return false;
@@ -44,18 +49,7 @@ public class HostCell extends Agent {
 
     @Override
     public void drawLegacy(PApplet renderer) {
-        float scale = SimSettings.CELL_SIZE;
-        renderer.pushMatrix();
-        renderer.translate(visualPos.x, visualPos.y, visualPos.z);
-        renderer.noStroke();
-        if (infectionLoad > 0) {
-            renderer.fill(255, 100 - infectionLoad * 5, 100);
-        } else {
-            float res = (float) data.get("resistance");
-            renderer.fill(100, 100, 155 + res, 200);
-        }
-        renderer.box(scale * 1.5f);
-        renderer.popMatrix();
+        drawBatch(renderer);
     }
 
     class HostBehavior implements Behavior {
@@ -63,31 +57,35 @@ public class HostCell extends Agent {
         public void apply(Agent me, World world) {
             age++;
 
-            // 1. TIME SLICING: Reproduction Checks (Expensive)
-            // Only run every 10 frames
+            // 1. REPRODUCTION (Time Sliced)
             if ((world.tickCount + offset) % 10 == 0) {
                 if (infectionLoad == 0 && world.population.size() < GLOBAL_CAP) {
-                    if (Math.random() < 0.15) { // Adjusted rate for 1/10th frequency
+                    // Check environment for stress if not already infected
+                    if (!underAttack) {
+                        checkForPredators(me, world);
+                    }
+
+                    if (Math.random() < 0.20) {
                         int neighbors = countNeighbors(me, world);
-                        if (neighbors < 3) {
+                        if (neighbors < 5) {
                             tryReproduce(me, world);
                         }
                     }
                 }
             }
 
-            if (age > 1200 && Math.random() < 0.01) {
-                me.remove = true;
-                return;
+            // 2. IMMUNE SYSTEM / HEALING
+            if (infectionLoad > 0 && Math.random() < 0.05) {
+                infectionLoad--;
+                // If we heal completely, we are still "alert" (underAttack remains true for a
+                // bit)
+                // This ensures the next child gets the resistance boost
             }
 
-            if (Math.random() < 0.05)
-                me.moveRandom();
-
-            // 2. Disease Progression (Must run every frame for smooth health decay)
+            // 3. DISEASE PROGRESSION
             float hp = (float) me.data.get("health");
             if (infectionLoad > 0) {
-                if (Math.random() < 0.05 * infectionLoad)
+                if (Math.random() < 0.1 * infectionLoad)
                     infectionLoad++;
 
                 hp -= (infectionLoad * 0.5);
@@ -102,8 +100,33 @@ public class HostCell extends Agent {
                         Bacterium bac = new Bacterium(p, world, x, y, z);
                         float newVirulence = me.mutate(parentVirulence, 0.3f, 5.0f);
                         bac.data.put("virulence", newVirulence);
+                        bac.data.put("energy", 800.0f);
                         me.spawnQueue.add(bac);
                     }
+                }
+            } else {
+                // Recovery
+                if (hp < 100)
+                    me.data.put("health", hp + 0.1f);
+
+                // Reset stress if fully healthy and safe
+                if (hp >= 99 && infectionLoad == 0 && Math.random() < 0.01) {
+                    underAttack = false;
+                }
+            }
+
+            // 4. MOVEMENT
+            if (Math.random() < 0.05)
+                me.moveRandom();
+        }
+
+        private void checkForPredators(Agent me, World world) {
+            // Quick scan for nearby bacteria to trigger stress response
+            List<Agent> nearby = world.getAgentsNearby(me, 4.0f);
+            for (Agent a : nearby) {
+                if (a instanceof Bacterium) {
+                    underAttack = true;
+                    return;
                 }
             }
         }
@@ -131,7 +154,18 @@ public class HostCell extends Agent {
                     if (!world.isOccupied(nx, ny, nz)) {
                         HostCell child = new HostCell(p, world, nx, ny, nz);
                         float parentRes = (float) me.data.get("resistance");
-                        child.data.put("resistance", me.mutate(parentRes, 0.3f, 5.0f));
+
+                        // --- STRESS-INDUCED MUTATION ---
+                        if (underAttack) {
+                            // High mutation rate to adapt to threat
+                            // 50% chance to shift resistance significantly (+/- 10)
+                            child.data.put("resistance", me.mutate(parentRes, 0.5f, 10.0f));
+                        } else {
+                            // Stable environment: Low/No mutation
+                            // 5% chance for small drift (+/- 1)
+                            child.data.put("resistance", me.mutate(parentRes, 0.05f, 1.0f));
+                        }
+
                         me.spawnQueue.add(child);
                         return;
                     }
