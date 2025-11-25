@@ -15,7 +15,7 @@ public class Main extends PApplet {
     Agent selectedAgent = null;
     boolean checkSelection = false;
 
-    // --- BENCHMARKING FLAGS ---
+    // Benchmarking
     boolean useBatchRendering = true;
     double lastDrawTimeMs = 0;
     double lastLogicTimeMs = 0;
@@ -23,8 +23,6 @@ public class Main extends PApplet {
     float rotX = -0.5f, rotY = 0.5f, zoom = 0.5f;
     long lastTime = 0;
     double accumulator = 0;
-
-    // Logic runs at 64 Ticks Per Second
     final double NS_PER_TICK = 1_000_000_000.0 / 64.0;
 
     public static void main(String[] args) {
@@ -44,7 +42,7 @@ public class Main extends PApplet {
         if (telemetryWindow == null)
             telemetryWindow = new Telemetry();
 
-        frameRate(1000);
+        frameRate(2000);
         PJOGL pgl = (PJOGL) beginPGL();
         pgl.gl.setSwapInterval(0);
         endPGL();
@@ -88,29 +86,23 @@ public class Main extends PApplet {
         long now = System.nanoTime();
         float dt = (float) ((now - lastTime) / 1_000_000_000.0);
 
-        // --- CALCULATION PHASE (CPU) ---
+        // --- CALCULATION (CPU) ---
         if (watchedSim == null) {
             double frameTime = (now - lastTime);
             lastTime = now;
             if (frameTime > 250_000_000)
                 frameTime = 250_000_000;
-
             accumulator += frameTime * speed;
 
             long logicStart = System.nanoTime();
-
-            // CRITICAL FIX: Synchronize the update loop
-            // This prevents the Telemetry window from reading the list while we modify it.
             synchronized (localWorld) {
                 while (accumulator >= NS_PER_TICK) {
                     localWorld.update();
                     accumulator -= NS_PER_TICK;
                 }
             }
-
             long logicEnd = System.nanoTime();
-            double currentLogicMs = (logicEnd - logicStart) / 1_000_000.0;
-            lastLogicTimeMs = lastLogicTimeMs * 0.9 + currentLogicMs * 0.1;
+            lastLogicTimeMs = lastLogicTimeMs * 0.9 + ((logicEnd - logicStart) / 1_000_000.0) * 0.1;
 
             if (frameCount % 10 == 0 && telemetryWindow != null)
                 reportTelemetry(localWorld, simId);
@@ -119,7 +111,7 @@ public class Main extends PApplet {
             lastLogicTimeMs = 0;
         }
 
-        // --- RENDER PHASE (GPU) ---
+        // --- RENDER (GPU) ---
         drawScene(activeWorld, lock, dt);
     }
 
@@ -153,13 +145,11 @@ public class Main extends PApplet {
         box(pixelW, pixelH, pixelD);
         popMatrix();
 
-        // --- RENDER BENCHMARKING ---
         long renderStart = System.nanoTime();
         noStroke();
 
         synchronized (lockObj) {
             if (world.population != null) {
-
                 if (useBatchRendering) {
                     beginShape(QUADS);
                     for (Agent a : world.population) {
@@ -175,7 +165,6 @@ public class Main extends PApplet {
                         handleSelection(a);
                     }
                 }
-
                 if (selectedAgent != null) {
                     pushMatrix();
                     translate(selectedAgent.visualPos.x, selectedAgent.visualPos.y, selectedAgent.visualPos.z);
@@ -188,23 +177,17 @@ public class Main extends PApplet {
                 }
             }
         }
-
         long renderEnd = System.nanoTime();
         lastDrawTimeMs = lastDrawTimeMs * 0.9 + ((renderEnd - renderStart) / 1_000_000.0) * 0.1;
 
         popMatrix();
 
-        if (checkSelection && selectedAgent != null) {
+        if (checkSelection && selectedAgent != null)
             selectedAgent = null;
-        }
         checkSelection = false;
 
-        noLights();
-        hint(DISABLE_DEPTH_TEST);
-
-        drawHUD();
-
-        hint(ENABLE_DEPTH_TEST);
+        // --- HUD via REUSABLE COMPONENT ---
+        HudOverlay.draw(this, frameRate, lastDrawTimeMs, lastLogicTimeMs, useBatchRendering);
     }
 
     private void handleSelection(Agent a) {
@@ -218,96 +201,10 @@ public class Main extends PApplet {
         }
     }
 
-    private void drawHUD() {
-        fill(255);
-        textSize(14);
-        textAlign(LEFT, BASELINE);
-
-        int y = 20;
-        text("FPS: " + (int) frameRate + " | TPS: 64", 20, y);
-        y += 20;
-
-        if (useBatchRendering) {
-            fill(100, 255, 100);
-            text("Mode: BATCH (Fast)", 20, y);
-        } else {
-            fill(255, 100, 100);
-            text("Mode: LEGACY (Slow)", 20, y);
-        }
-        y += 20;
-
-        fill(200);
-        text(String.format("Draw Time (GPU): %.2f ms", lastDrawTimeMs), 20, y);
-        y += 20;
-
-        if (lastLogicTimeMs > 10.0)
-            fill(255, 100, 100);
-        else
-            fill(200);
-        text(String.format("Logic Time (CPU): %.2f ms", lastLogicTimeMs), 20, y);
-        y += 20;
-
-        fill(150);
-        text("[Press 'B' to toggle Render Mode]", 20, y);
-
-        drawLegend();
-    }
-
-    private void drawLegend() {
-        int x = 20;
-        int y = height - 140;
-
-        fill(0, 0, 0, 150);
-        noStroke();
-        rect(x - 10, y - 10, 240, 140);
-
-        textSize(12);
-        textAlign(LEFT, CENTER);
-
-        fill(255);
-        text("Bacteria (Virulence)", x, y);
-        y += 20;
-        fill(50, 255, 50);
-        rect(x, y, 15, 15);
-        fill(200);
-        text("Weak", x + 25, y + 7);
-        fill(255, 50, 50);
-        rect(x + 90, y, 15, 15);
-        fill(200);
-        text("Strong", x + 115, y + 7);
-        y += 30;
-
-        fill(255);
-        text("Host Cells (Health)", x, y);
-        y += 20;
-        fill(100, 100, 255);
-        rect(x, y, 15, 15);
-        fill(200);
-        text("Healthy", x + 25, y + 7);
-        fill(255, 100, 100);
-        rect(x + 90, y, 15, 15);
-        fill(200);
-        text("Infected", x + 115, y + 7);
-        y += 30;
-
-        fill(255);
-        text("Voters (Opinion)", x, y);
-        y += 20;
-        fill(0, 100, 255);
-        rect(x, y, 15, 15);
-        fill(200);
-        text("Left", x + 25, y + 7);
-        fill(255, 50, 0);
-        rect(x + 90, y, 15, 15);
-        fill(200);
-        text("Right", x + 115, y + 7);
-    }
-
     @Override
     public void keyPressed() {
-        if (key == 'b' || key == 'B') {
+        if (key == 'b' || key == 'B')
             useBatchRendering = !useBatchRendering;
-        }
     }
 
     void reportTelemetry(World w, String id) {
