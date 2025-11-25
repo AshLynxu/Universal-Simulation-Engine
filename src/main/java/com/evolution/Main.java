@@ -23,7 +23,7 @@ public class Main extends PApplet {
     float rotX = -0.5f, rotY = 0.5f, zoom = 0.5f;
     long lastTime = 0;
     double accumulator = 0;
-    final double NS_PER_TICK = 1_000_000_000.0 / 60.0;
+    final double NS_PER_TICK = 1_000_000_000.0 / 64.0;
 
     public static void main(String[] args) {
         telemetryWindow = new Telemetry();
