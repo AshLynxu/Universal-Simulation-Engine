@@ -3,14 +3,12 @@ package com.evolution;
 import processing.core.PApplet;
 import processing.core.PVector;
 import com.evolution.core.SimSettings;
+import java.util.List;
 
 public class HostCell extends Agent {
 
     int infectionLoad = 0;
     int age = 0;
-
-    // Safety limit to prevent simulation freezing
-    // If population > 1000, the simulation loop becomes too heavy
     final int GLOBAL_CAP = 1000;
 
     public HostCell(PApplet p, World world, int x, int y, int z) {
@@ -58,29 +56,23 @@ public class HostCell extends Agent {
         public void apply(Agent me, World world) {
             age++;
 
-            // 1. Natural Reproduction (With Safety Cap)
-            // Condition A: Must be healthy
-            // Condition B: World must not be overcrowded (Fixes Lag Crash)
             if (infectionLoad == 0 && world.population.size() < GLOBAL_CAP) {
-                if (Math.random() < 0.015) { // Slightly increased rate (1.5%) to survive small worlds
+                if (Math.random() < 0.015) {
                     int neighbors = countNeighbors(me, world);
-                    if (neighbors < 3) { // Stricter local crowding limit (was 4)
+                    if (neighbors < 3) {
                         tryReproduce(me, world);
                     }
                 }
             }
 
-            // 2. Old Age Death
             if (age > 1200 && Math.random() < 0.01) {
                 me.remove = true;
                 return;
             }
 
-            // 3. Movement
             if (Math.random() < 0.05)
                 me.moveRandom();
 
-            // 4. Disease Progression
             float hp = (float) me.data.get("health");
             if (infectionLoad > 0) {
                 if (Math.random() < 0.05 * infectionLoad)
@@ -100,9 +92,10 @@ public class HostCell extends Agent {
         }
 
         private int countNeighbors(Agent me, World world) {
+            // NEW: Optimized Neighbor counting using Grid
+            List<Agent> neighbors = world.getAgentsNearby(me, 2.5f);
             int count = 0;
-            // Scan only a small radius to save CPU
-            for (Agent a : world.population) {
+            for (Agent a : neighbors) {
                 if (a != me && me.dist(a) < 2.5) {
                     count++;
                 }
