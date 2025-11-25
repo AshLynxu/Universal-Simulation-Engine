@@ -44,7 +44,7 @@ public class Main extends PApplet {
         if (telemetryWindow == null)
             telemetryWindow = new Telemetry();
 
-        frameRate(2000);
+        frameRate(1000);
         PJOGL pgl = (PJOGL) beginPGL();
         pgl.gl.setSwapInterval(0);
         endPGL();
