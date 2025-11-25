@@ -15,6 +15,11 @@ public class Main extends PApplet {
     Agent selectedAgent = null;
     boolean checkSelection = false;
 
+    // --- BENCHMARKING FLAGS ---
+    boolean useBatchRendering = true;
+    double lastDrawTimeMs = 0;
+    double lastLogicTimeMs = 0; // NEW: Track calculation time
+
     float rotX = -0.5f, rotY = 0.5f, zoom = 0.5f;
     long lastTime = 0;
     double accumulator = 0;
@@ -81,6 +86,7 @@ public class Main extends PApplet {
         long now = System.nanoTime();
         float dt = (float) ((now - lastTime) / 1_000_000_000.0);
 
+        // --- CALCULATION PHASE (CPU) ---
         if (watchedSim == null) {
             double frameTime = (now - lastTime);
             lastTime = now;
@@ -88,17 +94,28 @@ public class Main extends PApplet {
                 frameTime = 250_000_000;
             accumulator += frameTime * speed;
 
+            // MEASURE LOGIC TIME
+            long logicStart = System.nanoTime();
+
             while (accumulator >= NS_PER_TICK) {
                 localWorld.update();
                 accumulator -= NS_PER_TICK;
             }
 
+            long logicEnd = System.nanoTime();
+            // Weighted average for smoother reading
+            double currentLogicMs = (logicEnd - logicStart) / 1_000_000.0;
+            // If speed is 0 (Paused), logic time is 0.
+            lastLogicTimeMs = lastLogicTimeMs * 0.9 + currentLogicMs * 0.1;
+
             if (frameCount % 10 == 0 && telemetryWindow != null)
                 reportTelemetry(localWorld, simId);
         } else {
             lastTime = now;
+            lastLogicTimeMs = 0; // Remote sims calculate on their own threads
         }
 
+        // --- RENDER PHASE (GPU) ---
         drawScene(activeWorld, lock, dt);
     }
 
@@ -132,31 +149,45 @@ public class Main extends PApplet {
         box(pixelW, pixelH, pixelD);
         popMatrix();
 
+        // --- RENDER BENCHMARKING ---
+        long renderStart = System.nanoTime();
+        noStroke();
+
         synchronized (lockObj) {
             if (world.population != null) {
-                for (Agent a : world.population) {
-                    a.display(this, dt);
 
-                    if (checkSelection) {
-                        float sx = screenX(a.visualPos.x, a.visualPos.y, a.visualPos.z);
-                        float sy = screenY(a.visualPos.x, a.visualPos.y, a.visualPos.z);
-                        if (dist(mouseX, mouseY, sx, sy) < 30) {
-                            selectedAgent = a;
-                            checkSelection = false;
-                        }
+                if (useBatchRendering) {
+                    beginShape(QUADS);
+                    for (Agent a : world.population) {
+                        a.updateVisuals(dt);
+                        a.drawBatch(this);
+                        handleSelection(a);
                     }
+                    endShape();
+                } else {
+                    for (Agent a : world.population) {
+                        a.updateVisuals(dt);
+                        a.drawLegacy(this);
+                        handleSelection(a);
+                    }
+                }
 
-                    if (a == selectedAgent) {
-                        pushMatrix();
-                        translate(a.visualPos.x, a.visualPos.y, a.visualPos.z);
-                        noFill();
-                        stroke(255, 255, 0);
-                        box(cellSize * 1.8f);
-                        popMatrix();
-                    }
+                if (selectedAgent != null) {
+                    pushMatrix();
+                    translate(selectedAgent.visualPos.x, selectedAgent.visualPos.y, selectedAgent.visualPos.z);
+                    noFill();
+                    stroke(255, 255, 0);
+                    strokeWeight(2);
+                    box(cellSize * 1.8f);
+                    strokeWeight(1);
+                    popMatrix();
                 }
             }
         }
+
+        long renderEnd = System.nanoTime();
+        lastDrawTimeMs = lastDrawTimeMs * 0.9 + ((renderEnd - renderStart) / 1_000_000.0) * 0.1;
+
         popMatrix();
 
         if (checkSelection && selectedAgent != null) {
@@ -164,18 +195,60 @@ public class Main extends PApplet {
         }
         checkSelection = false;
 
-        // --- HUD / LEGEND DRAWING ---
         noLights();
         hint(DISABLE_DEPTH_TEST);
 
+        drawHUD();
+
+        hint(ENABLE_DEPTH_TEST);
+    }
+
+    private void handleSelection(Agent a) {
+        if (checkSelection) {
+            float sx = screenX(a.visualPos.x, a.visualPos.y, a.visualPos.z);
+            float sy = screenY(a.visualPos.x, a.visualPos.y, a.visualPos.z);
+            if (dist(mouseX, mouseY, sx, sy) < 30) {
+                selectedAgent = a;
+                checkSelection = false;
+            }
+        }
+    }
+
+    private void drawHUD() {
         fill(255);
         textSize(14);
         textAlign(LEFT, BASELINE);
-        text("FPS: " + (int) frameRate, 20, 20);
+
+        int y = 20;
+        text("FPS: " + (int) frameRate, 20, y);
+        y += 20;
+
+        if (useBatchRendering) {
+            fill(100, 255, 100);
+            text("Mode: BATCH (Fast)", 20, y);
+        } else {
+            fill(255, 100, 100);
+            text("Mode: LEGACY (Slow)", 20, y);
+        }
+        y += 20;
+
+        // --- DISPLAY BOTH METRICS ---
+        fill(200);
+        text(String.format("Draw Time (GPU): %.2f ms", lastDrawTimeMs), 20, y);
+        y += 20;
+
+        // Color code logic load (Green = Light, Red = Heavy)
+        if (lastLogicTimeMs > 10.0)
+            fill(255, 100, 100);
+        else
+            fill(200);
+        text(String.format("Logic Time (CPU): %.2f ms", lastLogicTimeMs), 20, y);
+        y += 20;
+
+        fill(150);
+        text("[Press 'B' to toggle Render Mode]", 20, y);
 
         drawLegend();
-
-        hint(ENABLE_DEPTH_TEST);
     }
 
     private void drawLegend() {
@@ -228,11 +301,16 @@ public class Main extends PApplet {
         text("Right", x + 115, y + 7);
     }
 
+    @Override
+    public void keyPressed() {
+        if (key == 'b' || key == 'B') {
+            useBatchRendering = !useBatchRendering;
+        }
+    }
+
     void reportTelemetry(World w, String id) {
         String sizeStr = w.width + "x" + w.height + "x" + w.depth;
         float[] stats = w.getGlobalStats();
-        // Passing unpacked stats: [AvgVar1, AvgVar2, CountBac, CountHost, CountVoter]
-        // Order for updateStats: id, total, bac, host, voter, avg1, avg2, fps, size
         telemetryWindow.updateStats(id, w.population.size(), (int) stats[2], (int) stats[3], (int) stats[4], stats[0],
                 stats[1], frameRate, sizeStr);
     }

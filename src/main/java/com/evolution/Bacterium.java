@@ -1,7 +1,6 @@
 package com.evolution;
 
 import processing.core.PApplet;
-import processing.core.PVector;
 import com.evolution.core.SimSettings;
 import java.util.List;
 
@@ -15,22 +14,30 @@ public class Bacterium extends Agent {
     }
 
     @Override
-    public void display(PApplet renderer, float dt) {
+    public void drawBatch(PApplet renderer) {
         float scale = SimSettings.CELL_SIZE;
-        PVector target = new PVector(x * scale, y * scale, z * scale);
-        float smoothFactor = 1.0f - (float) Math.exp(-10.0f * dt);
-        visualPos.x += (target.x - visualPos.x) * smoothFactor;
-        visualPos.y += (target.y - visualPos.y) * smoothFactor;
-        visualPos.z += (target.z - visualPos.z) * smoothFactor;
+        float v = (float) data.get("virulence");
+        float energyPct = (float) data.getOrDefault("energy", 0.0f) / 600.0f;
 
+        int r = (int) (v * 2.5f * energyPct);
+        int g = (int) ((255 - (v * 2)) * energyPct);
+        int b = (int) (100 * energyPct);
+        int color = renderer.color(r, g, b);
+
+        drawCube(renderer, visualPos.x, visualPos.y, visualPos.z, scale * 0.6f, color);
+    }
+
+    @Override
+    public void drawLegacy(PApplet renderer) {
+        float scale = SimSettings.CELL_SIZE;
         renderer.pushMatrix();
         renderer.translate(visualPos.x, visualPos.y, visualPos.z);
         renderer.noStroke();
 
         float v = (float) data.get("virulence");
-        float energyPct = (float) data.get("energy") / 600.0f;
-        renderer.fill(v * 2.5f * energyPct, (255 - (v * 2)) * energyPct, 100 * energyPct);
+        float energyPct = (float) data.getOrDefault("energy", 0.0f) / 600.0f;
 
+        renderer.fill(v * 2.5f * energyPct, (255 - (v * 2)) * energyPct, 100 * energyPct);
         renderer.box(scale * 0.6f);
         renderer.popMatrix();
     }
@@ -38,7 +45,6 @@ public class Bacterium extends Agent {
     class PredatorBehavior implements Behavior {
         @Override
         public void apply(Agent me, World world) {
-            // 1. HUNTING LOGIC (Optimized with Spatial Grid)
             Agent target = findNearestHost(me, world, 8.0f);
 
             if (target != null) {
@@ -53,7 +59,6 @@ public class Bacterium extends Agent {
                 me.moveRandom();
             }
 
-            // 2. Metabolic Cost
             float energy = (float) me.data.get("energy");
             energy -= 1.5f;
             me.data.put("energy", energy);
@@ -63,8 +68,6 @@ public class Bacterium extends Agent {
                 return;
             }
 
-            // 3. Infection Logic (Check VERY close neighbors)
-            // Optimization: Only check agents in the immediate 1-block radius
             List<Agent> contacts = world.getAgentsNearby(me, 1.5f);
             for (Agent other : contacts) {
                 if (other instanceof HostCell && !other.remove) {
@@ -82,8 +85,6 @@ public class Bacterium extends Agent {
         private Agent findNearestHost(Agent me, World world, float range) {
             Agent best = null;
             float minDist = range;
-
-            // NEW: Only scan neighbors provided by the Grid, not the whole world
             List<Agent> nearby = world.getAgentsNearby(me, range);
 
             for (Agent a : nearby) {

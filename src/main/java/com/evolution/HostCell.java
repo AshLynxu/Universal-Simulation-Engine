@@ -1,7 +1,6 @@
 package com.evolution;
 
 import processing.core.PApplet;
-import processing.core.PVector;
 import com.evolution.core.SimSettings;
 import java.util.List;
 
@@ -13,7 +12,6 @@ public class HostCell extends Agent {
 
     public HostCell(PApplet p, World world, int x, int y, int z) {
         super(p, world, x, y, z);
-        // Default random genetics (for the very first generation)
         this.data.put("resistance", (float) (Math.random() * 100));
         this.data.put("health", 100.0f);
         this.behaviors.add(new HostBehavior());
@@ -21,31 +19,32 @@ public class HostCell extends Agent {
 
     public boolean tryInfect(float virulence) {
         float res = (float) data.get("resistance");
-
-        // EVOLUTIONARY PRESSURE:
-        // High virulence beats resistance.
         if (virulence + Math.random() * 20 > res) {
             infectionLoad++;
-
-            // STORE GENETICS: The virus injects its RNA/DNA.
-            // We overwrite previous strain (Simplified: dominant strain takes over)
             this.data.put("viral_rna", virulence);
-
             return true;
         }
         return false;
     }
 
     @Override
-    public void display(PApplet renderer, float dt) {
+    public void drawBatch(PApplet renderer) {
         float scale = SimSettings.CELL_SIZE;
-        PVector target = new PVector(x * scale, y * scale, z * scale);
-        float smoothFactor = 1.0f - (float) Math.exp(-10.0f * dt);
+        int c;
 
-        visualPos.x += (target.x - visualPos.x) * smoothFactor;
-        visualPos.y += (target.y - visualPos.y) * smoothFactor;
-        visualPos.z += (target.z - visualPos.z) * smoothFactor;
+        if (infectionLoad > 0) {
+            c = renderer.color(255, 100 - infectionLoad * 5, 100);
+        } else {
+            float res = (float) data.get("resistance");
+            c = renderer.color(100, 100, 155 + res, 200);
+        }
 
+        drawCube(renderer, visualPos.x, visualPos.y, visualPos.z, scale * 1.5f, c);
+    }
+
+    @Override
+    public void drawLegacy(PApplet renderer) {
+        float scale = SimSettings.CELL_SIZE;
         renderer.pushMatrix();
         renderer.translate(visualPos.x, visualPos.y, visualPos.z);
         renderer.noStroke();
@@ -65,7 +64,6 @@ public class HostCell extends Agent {
         public void apply(Agent me, World world) {
             age++;
 
-            // 1. REPRODUCTION (INHERITANCE)
             if (infectionLoad == 0 && world.population.size() < GLOBAL_CAP) {
                 if (Math.random() < 0.015) {
                     int neighbors = countNeighbors(me, world);
@@ -75,17 +73,14 @@ public class HostCell extends Agent {
                 }
             }
 
-            // 2. Old Age
             if (age > 1200 && Math.random() < 0.01) {
                 me.remove = true;
                 return;
             }
 
-            // 3. Movement
             if (Math.random() < 0.05)
                 me.moveRandom();
 
-            // 4. Disease Progression
             float hp = (float) me.data.get("health");
             if (infectionLoad > 0) {
                 if (Math.random() < 0.05 * infectionLoad)
@@ -94,22 +89,15 @@ public class HostCell extends Agent {
                 hp -= (infectionLoad * 0.5);
                 me.data.put("health", hp);
 
-                // DEATH & MUTATION
                 if (hp <= 0) {
                     me.remove = true;
                     int count = 2 + (int) (Math.random() * 3);
-
-                    // Retrieve the viral RNA stored during infection
                     float parentVirulence = (float) me.data.getOrDefault("viral_rna", 50.0f);
 
                     for (int i = 0; i < count; i++) {
                         Bacterium bac = new Bacterium(p, world, x, y, z);
-
-                        // EVOLUTION: Child mutates based on parent strain
-                        // 30% chance to mutate by +/- 5.0
                         float newVirulence = me.mutate(parentVirulence, 0.3f, 5.0f);
                         bac.data.put("virulence", newVirulence);
-
                         me.spawnQueue.add(bac);
                     }
                 }
@@ -138,12 +126,8 @@ public class HostCell extends Agent {
                 if (nx >= 0 && nx < world.width && ny >= 0 && ny < world.height && nz <= 0 && nz > -world.depth) {
                     if (!world.isOccupied(nx, ny, nz)) {
                         HostCell child = new HostCell(p, world, nx, ny, nz);
-
-                        // EVOLUTION: Inherit Resistance
                         float parentRes = (float) me.data.get("resistance");
-                        // 30% chance to mutate resistance by +/- 5.0
                         child.data.put("resistance", me.mutate(parentRes, 0.3f, 5.0f));
-
                         me.spawnQueue.add(child);
                         return;
                     }

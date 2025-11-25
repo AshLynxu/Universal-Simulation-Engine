@@ -20,12 +20,11 @@ public abstract class Agent {
     protected List<Behavior> behaviors = new ArrayList<>();
 
     // --- The Universal State ---
-    // Stores "health", "virulence", "opinion", "affinity", etc.
     public HashMap<String, Object> data = new HashMap<>();
 
     // --- Generic Lifecycle Flags ---
-    public boolean remove = false; // Replaces 'dead'
-    public List<Agent> spawnQueue = new ArrayList<>(); // Replaces 'offspring'
+    public boolean remove = false;
+    public List<Agent> spawnQueue = new ArrayList<>();
 
     public Agent(PApplet p, World world, int x, int y, int z) {
         this.p = p;
@@ -41,35 +40,90 @@ public abstract class Agent {
         this.visualPos = new PVector(x * scale, y * scale, z * scale);
     }
 
-    // Run all attached behaviors (Physics, Biology, Politics, etc.)
     public void update() {
         for (Behavior b : behaviors) {
             b.apply(this, world);
         }
     }
 
-    public abstract void display(PApplet renderer, float dt);
+    // --- VISUALIZATION ENGINE ---
 
-    // --- GENETICS HELPER ---
-    // Returns a mutated version of the value
-    // chance: 0.0 to 1.0 (probability of mutation)
-    // range: max amount to change (e.g., +/- 5.0)
+    public void updateVisuals(float dt) {
+        float scale = SimSettings.CELL_SIZE;
+        PVector target = new PVector(x * scale, y * scale, z * scale);
+        float smoothFactor = 1.0f - (float) Math.exp(-10.0f * dt);
+
+        visualPos.x += (target.x - visualPos.x) * smoothFactor;
+        visualPos.y += (target.y - visualPos.y) * smoothFactor;
+        visualPos.z += (target.z - visualPos.z) * smoothFactor;
+    }
+
+    // FAST: Adds vertices to global batch
+    public abstract void drawBatch(PApplet renderer);
+
+    // SLOW: Old method for benchmarking comparison
+    public abstract void drawLegacy(PApplet renderer);
+
+    // --- BATCHING HELPER ---
+    protected static void drawCube(PApplet r, float x, float y, float z, float size, int c) {
+        float s = size / 2.0f;
+        r.fill(c);
+
+        // Front
+        r.normal(0, 0, 1);
+        r.vertex(x - s, y - s, z + s);
+        r.vertex(x + s, y - s, z + s);
+        r.vertex(x + s, y + s, z + s);
+        r.vertex(x - s, y + s, z + s);
+
+        // Back
+        r.normal(0, 0, -1);
+        r.vertex(x - s, y - s, z - s);
+        r.vertex(x - s, y + s, z - s);
+        r.vertex(x + s, y + s, z - s);
+        r.vertex(x + s, y - s, z - s);
+
+        // Left
+        r.normal(-1, 0, 0);
+        r.vertex(x - s, y - s, z - s);
+        r.vertex(x - s, y - s, z + s);
+        r.vertex(x - s, y + s, z + s);
+        r.vertex(x - s, y + s, z - s);
+
+        // Right
+        r.normal(1, 0, 0);
+        r.vertex(x + s, y - s, z - s);
+        r.vertex(x + s, y + s, z - s);
+        r.vertex(x + s, y + s, z + s);
+        r.vertex(x + s, y - s, z + s);
+
+        // Top
+        r.normal(0, -1, 0);
+        r.vertex(x - s, y - s, z - s);
+        r.vertex(x + s, y - s, z - s);
+        r.vertex(x + s, y - s, z + s);
+        r.vertex(x - s, y - s, z + s);
+
+        // Bottom
+        r.normal(0, 1, 0);
+        r.vertex(x - s, y + s, z - s);
+        r.vertex(x - s, y + s, z + s);
+        r.vertex(x + s, y + s, z + s);
+        r.vertex(x + s, y + s, z - s);
+    }
+
     public float mutate(float value, float chance, float range) {
         if (Math.random() < chance) {
-            // Add a random value between -range and +range
             value += (float) ((Math.random() * range * 2) - range);
         }
         return value;
     }
-
-    // --- Shared Actions ---
 
     public void move(int dx, int dy, int dz) {
         int nx = x + dx;
         int ny = y + dy;
         int nz = z + dz;
 
-        // Clamp/Bounce logic
         if (nx < 0)
             nx = 0;
         if (nx >= boundsX)
