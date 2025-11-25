@@ -9,7 +9,10 @@ public class World {
     public int width, height, depth;
     public List<Agent> population;
 
-    // SPATIAL HASH: Sparse storage.
+    // Global Clock for Time Slicing
+    public long tickCount = 0;
+
+    // SPATIAL HASH
     public Map<Integer, List<Agent>> spatialHash;
 
     public World(int w, int h, int d) {
@@ -28,22 +31,38 @@ public class World {
     public boolean isOccupied(int x, int y, int z) {
         if (x < 0 || x >= width || y < 0 || y >= height || Math.abs(z) >= depth)
             return false;
-        return spatialHash.containsKey(getHashKey(x, y, z));
+
+        // Fast Check: Does key exist and is list non-empty?
+        int key = getHashKey(x, y, z);
+        List<Agent> list = spatialHash.get(key);
+        return list != null && !list.isEmpty();
     }
 
     public void update() {
+        tickCount++;
         List<Agent> nextGen = new ArrayList<>();
         List<Agent> deaths = new ArrayList<>();
 
-        // 1. REBUILD SPATIAL HASH
-        spatialHash.clear();
+        // 1. REBUILD SPATIAL HASH (GC OPTIMIZED)
+        // Instead of throwing away the map (clear()), we reuse the lists inside.
+        // This drastically reduces "Garbage Collection" stutter.
+        for (List<Agent> bucket : spatialHash.values()) {
+            bucket.clear();
+        }
+
         for (Agent a : population) {
             if (!a.remove) {
                 if (a.x >= 0 && a.x < width && a.y >= 0 && a.y < height && Math.abs(a.z) < depth) {
                     int key = getHashKey(a.x, a.y, a.z);
+                    // computeIfAbsent only creates a NEW ArrayList if the key is missing
                     spatialHash.computeIfAbsent(key, k -> new ArrayList<>()).add(a);
                 }
             }
+        }
+
+        // Periodic Cleanup: Every 100 ticks, remove empty buckets to keep Map small
+        if (tickCount % 100 == 0) {
+            spatialHash.values().removeIf(List::isEmpty);
         }
 
         // 2. RUN LOGIC
@@ -64,27 +83,53 @@ public class World {
         population.addAll(nextGen);
     }
 
+    // --- HYBRID SPATIAL LOOKUP ---
+    // Automatically chooses the fastest method
     public List<Agent> getAgentsNearby(Agent origin, float range) {
         List<Agent> neighbors = new ArrayList<>();
-        int r = (int) Math.ceil(range);
 
-        int minX = Math.max(0, origin.x - r);
-        int maxX = Math.min(width - 1, origin.x + r);
-        int minY = Math.max(0, origin.y - r);
-        int maxY = Math.min(height - 1, origin.y + r);
-        int originZ = Math.abs(origin.z);
-        int minZ = Math.max(0, originZ - r);
-        int maxZ = Math.min(depth - 1, originZ + r);
+        // HEURISTIC: Volume vs Population
+        // Volume of a cube search = (2r)^3
+        // If the number of grid cells to check is larger than the total population,
+        // it is faster to just scan the population list directly (Linear Scan).
+        // Range 8.0 -> 16^3 = 4096 cells. If pop < 4000, Linear is faster.
+        double searchVolume = 8 * range * range * range;
 
-        for (int x = minX; x <= maxX; x++) {
-            for (int y = minY; y <= maxY; y++) {
-                for (int z = minZ; z <= maxZ; z++) {
-                    int key = getHashKey(x, y, -z);
-                    List<Agent> cellContents = spatialHash.get(key);
-                    if (cellContents != null) {
-                        for (Agent a : cellContents) {
-                            if (a != origin && a.dist(origin) <= range) {
-                                neighbors.add(a);
+        if (searchVolume > population.size()) {
+            // METHOD A: Linear Scan (Fast for large ranges / sparse worlds)
+            float rSq = range * range;
+            for (Agent a : population) {
+                if (a != origin) {
+                    // Manual distSq check to avoid sqrt cost
+                    float dx = origin.x - a.x;
+                    float dy = origin.y - a.y;
+                    float dz = origin.z - a.z;
+                    if (dx * dx + dy * dy + dz * dz <= rSq) {
+                        neighbors.add(a);
+                    }
+                }
+            }
+        } else {
+            // METHOD B: Grid Scan (Fast for small ranges / dense worlds)
+            int r = (int) Math.ceil(range);
+            int minX = Math.max(0, origin.x - r);
+            int maxX = Math.min(width - 1, origin.x + r);
+            int minY = Math.max(0, origin.y - r);
+            int maxY = Math.min(height - 1, origin.y + r);
+            int originZ = Math.abs(origin.z);
+            int minZ = Math.max(0, originZ - r);
+            int maxZ = Math.min(depth - 1, originZ + r);
+
+            for (int x = minX; x <= maxX; x++) {
+                for (int y = minY; y <= maxY; y++) {
+                    for (int z = minZ; z <= maxZ; z++) {
+                        int key = getHashKey(x, y, -z);
+                        List<Agent> cellContents = spatialHash.get(key);
+                        if (cellContents != null) {
+                            for (Agent a : cellContents) {
+                                if (a != origin && a.dist(origin) <= range) {
+                                    neighbors.add(a);
+                                }
                             }
                         }
                     }
@@ -110,14 +155,11 @@ public class World {
             else if (a instanceof Voter)
                 voterCount++;
 
-            // Trait 1: Virulence (Bacteria) or Opinion (Voter)
             if (a.data.containsKey("virulence"))
                 sumTrait1 += (float) a.data.get("virulence");
             else if (a.data.containsKey("opinion"))
                 sumTrait1 += (float) a.data.get("opinion");
 
-            // Trait 2: Resistance (Host) - Changed priority!
-            // We care more about Genetics (Resistance) than temporary Health for stats
             if (a.data.containsKey("resistance"))
                 sumTrait2 += (float) a.data.get("resistance");
             else if (a.data.containsKey("health"))

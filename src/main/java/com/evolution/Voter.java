@@ -2,6 +2,7 @@ package com.evolution;
 
 import processing.core.PApplet;
 import com.evolution.core.SimSettings;
+import java.util.List;
 
 public class Voter extends Agent {
 
@@ -16,13 +17,11 @@ public class Voter extends Agent {
         float scale = SimSettings.CELL_SIZE;
         float op = (float) data.get("opinion");
         int c;
-
         if (op < 0) {
             c = renderer.color(0, 100, 255, 100 + Math.abs(op) * 155);
         } else {
             c = renderer.color(255, 50, 0, 100 + Math.abs(op) * 155);
         }
-
         drawCube(renderer, visualPos.x, visualPos.y, visualPos.z, scale * 0.8f, c);
     }
 
@@ -32,14 +31,12 @@ public class Voter extends Agent {
         renderer.pushMatrix();
         renderer.translate(visualPos.x, visualPos.y, visualPos.z);
         renderer.noStroke();
-
         float op = (float) data.get("opinion");
         if (op < 0) {
             renderer.fill(0, 100, 255, 100 + Math.abs(op) * 155);
         } else {
             renderer.fill(255, 50, 0, 100 + Math.abs(op) * 155);
         }
-
         renderer.box(scale * 0.8f);
         renderer.popMatrix();
     }
@@ -65,9 +62,15 @@ public class Voter extends Agent {
                 int tz = me.z + d[2];
 
                 float comfort = 0;
-                for (Agent a : world.population) {
+
+                // OPTIMIZED: Use spatial lookup instead of O(N^2) global scan
+                // Check radius 3 for neighbors
+                List<Agent> neighbors = world.getAgentsNearby(me, 3.0f);
+
+                for (Agent a : neighbors) {
                     if (a == me)
                         continue;
+                    // Strict grid check logic
                     if (Math.abs(tx - a.x) + Math.abs(ty - a.y) + Math.abs(tz - a.z) < 3) {
                         if (a.data.containsKey("opinion")) {
                             float otherOp = (float) a.data.get("opinion");

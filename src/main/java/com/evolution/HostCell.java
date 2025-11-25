@@ -9,12 +9,14 @@ public class HostCell extends Agent {
     int infectionLoad = 0;
     int age = 0;
     final int GLOBAL_CAP = 1000;
+    int offset;
 
     public HostCell(PApplet p, World world, int x, int y, int z) {
         super(p, world, x, y, z);
         this.data.put("resistance", (float) (Math.random() * 100));
         this.data.put("health", 100.0f);
         this.behaviors.add(new HostBehavior());
+        this.offset = (int) (Math.random() * 10);
     }
 
     public boolean tryInfect(float virulence) {
@@ -31,14 +33,12 @@ public class HostCell extends Agent {
     public void drawBatch(PApplet renderer) {
         float scale = SimSettings.CELL_SIZE;
         int c;
-
         if (infectionLoad > 0) {
             c = renderer.color(255, 100 - infectionLoad * 5, 100);
         } else {
             float res = (float) data.get("resistance");
             c = renderer.color(100, 100, 155 + res, 200);
         }
-
         drawCube(renderer, visualPos.x, visualPos.y, visualPos.z, scale * 1.5f, c);
     }
 
@@ -48,7 +48,6 @@ public class HostCell extends Agent {
         renderer.pushMatrix();
         renderer.translate(visualPos.x, visualPos.y, visualPos.z);
         renderer.noStroke();
-
         if (infectionLoad > 0) {
             renderer.fill(255, 100 - infectionLoad * 5, 100);
         } else {
@@ -64,11 +63,15 @@ public class HostCell extends Agent {
         public void apply(Agent me, World world) {
             age++;
 
-            if (infectionLoad == 0 && world.population.size() < GLOBAL_CAP) {
-                if (Math.random() < 0.015) {
-                    int neighbors = countNeighbors(me, world);
-                    if (neighbors < 3) {
-                        tryReproduce(me, world);
+            // 1. TIME SLICING: Reproduction Checks (Expensive)
+            // Only run every 10 frames
+            if ((world.tickCount + offset) % 10 == 0) {
+                if (infectionLoad == 0 && world.population.size() < GLOBAL_CAP) {
+                    if (Math.random() < 0.15) { // Adjusted rate for 1/10th frequency
+                        int neighbors = countNeighbors(me, world);
+                        if (neighbors < 3) {
+                            tryReproduce(me, world);
+                        }
                     }
                 }
             }
@@ -81,6 +84,7 @@ public class HostCell extends Agent {
             if (Math.random() < 0.05)
                 me.moveRandom();
 
+            // 2. Disease Progression (Must run every frame for smooth health decay)
             float hp = (float) me.data.get("health");
             if (infectionLoad > 0) {
                 if (Math.random() < 0.05 * infectionLoad)
