@@ -13,6 +13,7 @@ public class HostCell extends Agent {
 
     public HostCell(PApplet p, World world, int x, int y, int z) {
         super(p, world, x, y, z);
+        // Default random genetics (for the very first generation)
         this.data.put("resistance", (float) (Math.random() * 100));
         this.data.put("health", 100.0f);
         this.behaviors.add(new HostBehavior());
@@ -20,8 +21,16 @@ public class HostCell extends Agent {
 
     public boolean tryInfect(float virulence) {
         float res = (float) data.get("resistance");
+
+        // EVOLUTIONARY PRESSURE:
+        // High virulence beats resistance.
         if (virulence + Math.random() * 20 > res) {
             infectionLoad++;
+
+            // STORE GENETICS: The virus injects its RNA/DNA.
+            // We overwrite previous strain (Simplified: dominant strain takes over)
+            this.data.put("viral_rna", virulence);
+
             return true;
         }
         return false;
@@ -56,6 +65,7 @@ public class HostCell extends Agent {
         public void apply(Agent me, World world) {
             age++;
 
+            // 1. REPRODUCTION (INHERITANCE)
             if (infectionLoad == 0 && world.population.size() < GLOBAL_CAP) {
                 if (Math.random() < 0.015) {
                     int neighbors = countNeighbors(me, world);
@@ -65,14 +75,17 @@ public class HostCell extends Agent {
                 }
             }
 
+            // 2. Old Age
             if (age > 1200 && Math.random() < 0.01) {
                 me.remove = true;
                 return;
             }
 
+            // 3. Movement
             if (Math.random() < 0.05)
                 me.moveRandom();
 
+            // 4. Disease Progression
             float hp = (float) me.data.get("health");
             if (infectionLoad > 0) {
                 if (Math.random() < 0.05 * infectionLoad)
@@ -81,24 +94,34 @@ public class HostCell extends Agent {
                 hp -= (infectionLoad * 0.5);
                 me.data.put("health", hp);
 
+                // DEATH & MUTATION
                 if (hp <= 0) {
                     me.remove = true;
                     int count = 2 + (int) (Math.random() * 3);
+
+                    // Retrieve the viral RNA stored during infection
+                    float parentVirulence = (float) me.data.getOrDefault("viral_rna", 50.0f);
+
                     for (int i = 0; i < count; i++) {
-                        me.spawnQueue.add(new Bacterium(p, world, x, y, z));
+                        Bacterium bac = new Bacterium(p, world, x, y, z);
+
+                        // EVOLUTION: Child mutates based on parent strain
+                        // 30% chance to mutate by +/- 5.0
+                        float newVirulence = me.mutate(parentVirulence, 0.3f, 5.0f);
+                        bac.data.put("virulence", newVirulence);
+
+                        me.spawnQueue.add(bac);
                     }
                 }
             }
         }
 
         private int countNeighbors(Agent me, World world) {
-            // NEW: Optimized Neighbor counting using Grid
             List<Agent> neighbors = world.getAgentsNearby(me, 2.5f);
             int count = 0;
             for (Agent a : neighbors) {
-                if (a != me && me.dist(a) < 2.5) {
+                if (a != me && me.dist(a) < 2.5)
                     count++;
-                }
             }
             return count;
         }
@@ -114,7 +137,14 @@ public class HostCell extends Agent {
 
                 if (nx >= 0 && nx < world.width && ny >= 0 && ny < world.height && nz <= 0 && nz > -world.depth) {
                     if (!world.isOccupied(nx, ny, nz)) {
-                        me.spawnQueue.add(new HostCell(p, world, nx, ny, nz));
+                        HostCell child = new HostCell(p, world, nx, ny, nz);
+
+                        // EVOLUTION: Inherit Resistance
+                        float parentRes = (float) me.data.get("resistance");
+                        // 30% chance to mutate resistance by +/- 5.0
+                        child.data.put("resistance", me.mutate(parentRes, 0.3f, 5.0f));
+
+                        me.spawnQueue.add(child);
                         return;
                     }
                 }

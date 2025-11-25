@@ -50,6 +50,18 @@ public abstract class Agent {
 
     public abstract void display(PApplet renderer, float dt);
 
+    // --- GENETICS HELPER ---
+    // Returns a mutated version of the value
+    // chance: 0.0 to 1.0 (probability of mutation)
+    // range: max amount to change (e.g., +/- 5.0)
+    public float mutate(float value, float chance, float range) {
+        if (Math.random() < chance) {
+            // Add a random value between -range and +range
+            value += (float) ((Math.random() * range * 2) - range);
+        }
+        return value;
+    }
+
     // --- Shared Actions ---
 
     public void move(int dx, int dy, int dz) {
