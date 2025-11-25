@@ -49,11 +49,25 @@ public class HudOverlay {
 
     private static void drawLegend(PApplet p) {
         int x = 20;
-        int y = p.height - 140;
+
+        // Dynamic layout constants
+        int padding = 10;
+        int lineHeight = 20;
+        int groupGap = 30;
+        int iconSize = 15;
+
+        // Calculate content height: 2 full groups + last group (title + icon row)
+        // (Title + Row + Gap) * 2 + (Title + Row + IconHeight)
+        int contentHeight = (lineHeight + groupGap) * 2 + (lineHeight + iconSize);
+        int boxHeight = contentHeight + (padding * 2);
+
+        // Position 'y' (start of text) so the box sits 20px from the bottom
+        int bottomMargin = 20;
+        int y = p.height - boxHeight - bottomMargin + padding;
 
         p.fill(0, 0, 0, 150);
         p.noStroke();
-        p.rect(x - 10, y - 10, 240, 140);
+        p.rect(x - padding, y - padding, 240, boxHeight);
 
         p.textSize(12);
         p.textAlign(p.LEFT, p.CENTER);
