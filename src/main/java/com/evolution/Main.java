@@ -18,11 +18,13 @@ public class Main extends PApplet {
     // --- BENCHMARKING FLAGS ---
     boolean useBatchRendering = true;
     double lastDrawTimeMs = 0;
-    double lastLogicTimeMs = 0; // NEW: Track calculation time
+    double lastLogicTimeMs = 0;
 
     float rotX = -0.5f, rotY = 0.5f, zoom = 0.5f;
     long lastTime = 0;
     double accumulator = 0;
+
+    // Logic runs at 64 Ticks Per Second
     final double NS_PER_TICK = 1_000_000_000.0 / 64.0;
 
     public static void main(String[] args) {
@@ -92,27 +94,29 @@ public class Main extends PApplet {
             lastTime = now;
             if (frameTime > 250_000_000)
                 frameTime = 250_000_000;
+
             accumulator += frameTime * speed;
 
-            // MEASURE LOGIC TIME
             long logicStart = System.nanoTime();
 
-            while (accumulator >= NS_PER_TICK) {
-                localWorld.update();
-                accumulator -= NS_PER_TICK;
+            // CRITICAL FIX: Synchronize the update loop
+            // This prevents the Telemetry window from reading the list while we modify it.
+            synchronized (localWorld) {
+                while (accumulator >= NS_PER_TICK) {
+                    localWorld.update();
+                    accumulator -= NS_PER_TICK;
+                }
             }
 
             long logicEnd = System.nanoTime();
-            // Weighted average for smoother reading
             double currentLogicMs = (logicEnd - logicStart) / 1_000_000.0;
-            // If speed is 0 (Paused), logic time is 0.
             lastLogicTimeMs = lastLogicTimeMs * 0.9 + currentLogicMs * 0.1;
 
             if (frameCount % 10 == 0 && telemetryWindow != null)
                 reportTelemetry(localWorld, simId);
         } else {
             lastTime = now;
-            lastLogicTimeMs = 0; // Remote sims calculate on their own threads
+            lastLogicTimeMs = 0;
         }
 
         // --- RENDER PHASE (GPU) ---
@@ -220,7 +224,7 @@ public class Main extends PApplet {
         textAlign(LEFT, BASELINE);
 
         int y = 20;
-        text("FPS: " + (int) frameRate, 20, y);
+        text("FPS: " + (int) frameRate + " | TPS: 64", 20, y);
         y += 20;
 
         if (useBatchRendering) {
@@ -232,12 +236,10 @@ public class Main extends PApplet {
         }
         y += 20;
 
-        // --- DISPLAY BOTH METRICS ---
         fill(200);
         text(String.format("Draw Time (GPU): %.2f ms", lastDrawTimeMs), 20, y);
         y += 20;
 
-        // Color code logic load (Green = Light, Red = Heavy)
         if (lastLogicTimeMs > 10.0)
             fill(255, 100, 100);
         else
