@@ -118,11 +118,18 @@ public abstract class Agent {
         return value;
     }
 
+    // --- OPTIMIZED MOVEMENT (Phase 3) ---
+
+    /**
+     * Attempts to move the agent.
+     * Now triggers an IMMEDIATE spatial hash update in the World.
+     */
     public void move(int dx, int dy, int dz) {
         int nx = x + dx;
         int ny = y + dy;
         int nz = z + dz;
 
+        // 1. Boundary Checks
         if (nx < 0)
             nx = 0;
         if (nx >= boundsX)
@@ -136,9 +143,18 @@ public abstract class Agent {
         if (nz <= -boundsZ)
             nz = -boundsZ + 1;
 
-        x = nx;
-        y = ny;
-        z = nz;
+        // 2. Optimization: Don't do expensive hash updates if we didn't actually move
+        if (nx == x && ny == y && nz == z)
+            return;
+
+        // 3. ATOMIC MOVE: Update World Hash immediately
+        // This prevents "Ghosting" (two agents moving to same spot in same frame)
+        world.moveAgent(this, x, y, z, nx, ny, nz);
+
+        // 4. Update Local State
+        this.x = nx;
+        this.y = ny;
+        this.z = nz;
     }
 
     public void moveRandom() {
