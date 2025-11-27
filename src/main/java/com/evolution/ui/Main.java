@@ -4,26 +4,25 @@ import processing.core.PApplet;
 import processing.event.MouseEvent;
 import processing.opengl.PJOGL;
 
-import com.evolution.core.Agent;
 import com.evolution.core.SimSettings;
 import com.evolution.core.World;
-import com.evolution.headless.HeadlessSimulation;
+import com.evolution.core.Agent;
 import com.evolution.impl.bio.Bacterium;
 import com.evolution.impl.bio.HostCell;
 import com.evolution.impl.social.Voter;
 import com.evolution.impl.traffic.Car;
+import com.evolution.headless.HeadlessSimulation;
 
 public class Main extends PApplet {
 
     public static Main instance;
     String simId = "Visual-Sim-1";
-    World localWorld;
+    public World localWorld;
     HeadlessSimulation watchedSim = null;
     static Telemetry telemetryWindow;
     Agent selectedAgent = null;
     boolean checkSelection = false;
 
-    // Benchmarking
     boolean useBatchRendering = true;
     double lastDrawTimeMs = 0;
     double lastLogicTimeMs = 0;
@@ -32,6 +31,11 @@ public class Main extends PApplet {
     long lastTime = 0;
     double accumulator = 0;
     final double NS_PER_TICK = 1_000_000_000.0 / 64.0;
+
+    // --- SETTINGS TRANSFER VARIABLES ---
+    public static String INITIAL_MODE = "Biology";
+    public static int INITIAL_POP_A = 40; // Default Main Pop
+    public static int INITIAL_POP_B = 5; // Default Secondary Pop
 
     public static void main(String[] args) {
         telemetryWindow = new Telemetry();
@@ -46,6 +50,7 @@ public class Main extends PApplet {
     public void setup() {
         instance = this;
         surface.setLocation(760, 50);
+        surface.setResizable(true);
 
         if (telemetryWindow == null)
             telemetryWindow = new Telemetry();
@@ -57,32 +62,53 @@ public class Main extends PApplet {
 
         lastTime = System.nanoTime();
         localWorld = new World(SimSettings.worldWidth, SimSettings.worldHeight, SimSettings.worldDepth);
-        spawnLocalAgents();
+
+        // USE THE STATIC CONFIGURATION
+        resetWorld(INITIAL_MODE, INITIAL_POP_A, INITIAL_POP_B);
     }
 
-    private void spawnLocalAgents() {
-        // Clear any default agents
-        localWorld.population.clear();
-        localWorld.spatialHash.clear();
+    // --- UPDATED RESET METHOD ---
+    public void resetWorld(String mode, int primaryCount, int secondaryCount) {
+        synchronized (localWorld) {
+            localWorld.population.clear();
+            localWorld.spatialHash.clear();
+            localWorld.tickCount = 0;
 
-        System.out.println("Spawning Traffic Simulation...");
+            System.out.println("Loading Mode: " + mode + " | Pop: " + primaryCount + " / " + secondaryCount);
 
-        // Spawn 400 Cars
-        // We align them to a grid (roads) so they don't start inside each other
-        int carCount = 10000;
+            switch (mode) {
+                case "Traffic":
+                    spawnTraffic(primaryCount);
+                    break;
+                case "Social":
+                    spawnSocial(primaryCount);
+                    break;
+                case "Biology":
+                default:
+                    spawnBiology(primaryCount, secondaryCount);
+                    break;
+            }
+        }
+    }
 
+    private void spawnBiology(int bacCount, int hostCount) {
+        localWorld.spawnRandom((x, y, z) -> new Bacterium(this, localWorld, x, y, z), bacCount);
+        localWorld.spawnRandom((x, y, z) -> new HostCell(this, localWorld, x, y, z), hostCount);
+    }
+
+    private void spawnSocial(int count) {
+        localWorld.spawnRandom((x, y, z) -> new Voter(this, localWorld, x, y, z), count);
+    }
+
+    private void spawnTraffic(int count) {
         localWorld.spawnRandom((x, y, z) -> {
-            // SNAP TO ROAD GRID:
-            // Only place cars on coordinates divisible by 2 to create "lanes"
-            // This helps them align initially
             int roadX = (x / 2) * 2;
             int roadY = (y / 2) * 2;
-
-            // Force Z to 0 (Ground level)
             return new Car(this, localWorld, roadX, roadY, 0);
-        }, carCount);
+        }, count);
     }
 
+    // ... View/Draw methods remain the same ...
     public void viewLocal() {
         this.watchedSim = null;
         surface.setVisible(true);
@@ -111,7 +137,6 @@ public class Main extends PApplet {
         long now = System.nanoTime();
         float dt = (float) ((now - lastTime) / 1_000_000_000.0);
 
-        // --- CALCULATION (CPU) ---
         if (watchedSim == null) {
             double frameTime = (now - lastTime);
             lastTime = now;
@@ -136,32 +161,23 @@ public class Main extends PApplet {
             lastLogicTimeMs = 0;
         }
 
-        // --- RENDER (GPU) ---
         drawScene(activeWorld, lock, dt);
     }
 
     private void drawScene(World world, Object lockObj, float dt) {
         if (selectedAgent != null && selectedAgent.remove)
             selectedAgent = null;
-
         pushMatrix();
         lights();
-
         int cellSize = SimSettings.CELL_SIZE;
         float pixelW = world.width * cellSize;
         float pixelH = world.height * cellSize;
         float pixelD = world.depth * cellSize;
-
         translate(width / 2, height / 2, -pixelD / 2);
         scale(zoom);
         rotateX(rotX);
         rotateY(rotY);
-
-        if (selectedAgent != null) {
-            translate(-selectedAgent.visualPos.x, -selectedAgent.visualPos.y, -selectedAgent.visualPos.z);
-        } else {
-            translate(-pixelW / 2, -pixelH / 2, pixelD / 2);
-        }
+        translate(-pixelW / 2, -pixelH / 2, pixelD / 2);
 
         pushMatrix();
         translate(pixelW / 2, pixelH / 2, -pixelD / 2);
@@ -172,7 +188,6 @@ public class Main extends PApplet {
 
         long renderStart = System.nanoTime();
         noStroke();
-
         synchronized (lockObj) {
             if (world.population != null) {
                 if (useBatchRendering) {
@@ -204,14 +219,10 @@ public class Main extends PApplet {
         }
         long renderEnd = System.nanoTime();
         lastDrawTimeMs = lastDrawTimeMs * 0.9 + ((renderEnd - renderStart) / 1_000_000.0) * 0.1;
-
         popMatrix();
-
         if (checkSelection && selectedAgent != null)
             selectedAgent = null;
         checkSelection = false;
-
-        // --- HUD via REUSABLE COMPONENT ---
         HudOverlay.draw(this, frameRate, lastDrawTimeMs, lastLogicTimeMs, useBatchRendering);
     }
 

@@ -12,7 +12,6 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
-// --- NEW IMPORTS ---
 import com.evolution.core.SimSettings;
 import com.evolution.core.World;
 import com.evolution.headless.HeadlessSimulation;
@@ -29,13 +28,17 @@ public class Telemetry extends JFrame {
     private Set<String> terminatedSims;
     private int simCounter = 0;
 
-    // UI
+    // UI Components
     private JTabbedPane tabbedPane;
     private JTextField widthField, heightField, depthField;
     private JButton startVisualBtn;
+    private JComboBox<String> modeSelector;
 
-    // State Tracking
-    private String currentViewedId = "Visual-Sim-1"; // Default start
+    // NEW FIELDS
+    private JTextField primaryPopField;
+    private JTextField secondaryPopField;
+
+    private String currentViewedId = "Visual-Sim-1";
 
     public Telemetry() {
         super("Evolution Control Center");
@@ -43,16 +46,14 @@ public class Telemetry extends JFrame {
         activeSims = new HashMap<>();
         terminatedSims = Collections.synchronizedSet(new HashSet<>());
 
-        setSize(900, 600);
+        setSize(950, 650);
         setLocation(50, 50);
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
 
-        // --- Root Layout is now a Tabbed Pane ---
         tabbedPane = new JTabbedPane();
         tabbedPane.setBackground(new Color(30, 30, 30));
         tabbedPane.setForeground(Color.WHITE);
 
-        // --- Tab 1: Dashboard (The original UI) ---
         JPanel dashboardPanel = createDashboardPanel();
         tabbedPane.addTab("Dashboard", dashboardPanel);
 
@@ -63,7 +64,7 @@ public class Telemetry extends JFrame {
     private JPanel createDashboardPanel() {
         JPanel panel = new JPanel(new BorderLayout());
 
-        // --- Table Setup ---
+        // --- Table ---
         String[] columns = { "Sim ID", "Total", "Bac", "Host", "Voter", "Avg Var 1", "Avg Var 2", "FPS", "Size" };
         tableModel = new DefaultTableModel(columns, 0) {
             @Override
@@ -73,13 +74,7 @@ public class Telemetry extends JFrame {
         };
         table = new JTable(tableModel);
         rowMap = new HashMap<>();
-
-        // Set column widths
         table.getColumnModel().getColumn(0).setPreferredWidth(100);
-        table.getColumnModel().getColumn(1).setPreferredWidth(50);
-        table.getColumnModel().getColumn(2).setPreferredWidth(40);
-        table.getColumnModel().getColumn(3).setPreferredWidth(40);
-        table.getColumnModel().getColumn(4).setPreferredWidth(40);
 
         table.addMouseListener(new MouseAdapter() {
             @Override
@@ -101,23 +96,40 @@ public class Telemetry extends JFrame {
         table.setFont(new Font("Consolas", Font.PLAIN, 14));
         panel.add(scrollPane, BorderLayout.CENTER);
 
-        JLabel hint = new JLabel("  Double-click row to Visualize! | Double-click AGAIN for Details Tab");
-        hint.setForeground(Color.GRAY);
-        panel.add(hint, BorderLayout.NORTH);
-
-        // --- CONTROL PANEL (Moved inside Dashboard) ---
+        // --- CONTROLS ---
         JPanel controlPanel = new JPanel();
         controlPanel.setLayout(new BoxLayout(controlPanel, BoxLayout.Y_AXIS));
         controlPanel.setBackground(new Color(30, 30, 30));
 
+        // 1. Config
         JPanel configPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
         configPanel.setBackground(new Color(30, 30, 30));
         configPanel.setBorder(BorderFactory.createTitledBorder(null, "World Configuration", 0, 0, null, Color.WHITE));
-        widthField = createInput("Width:", "40", configPanel);
-        heightField = createInput("Height:", "30", configPanel);
-        depthField = createInput("Depth:", "40", configPanel);
+
+        widthField = createInput("W:", "40", configPanel);
+        heightField = createInput("H:", "30", configPanel);
+        depthField = createInput("D:", "40", configPanel);
+
+        // NEW: Agent Counts
+        primaryPopField = createInput("Pop A:", "40", configPanel);
+        secondaryPopField = createInput("Pop B:", "5", configPanel);
+
+        JLabel modeLabel = new JLabel("  Mode: ");
+        modeLabel.setForeground(Color.LIGHT_GRAY);
+        configPanel.add(modeLabel);
+
+        String[] modes = { "Biology", "Traffic", "Social" };
+        modeSelector = new JComboBox<>(modes);
+        configPanel.add(modeSelector);
+
+        JButton resetBtn = new JButton("Reset / Load");
+        resetBtn.setBackground(new Color(255, 140, 0));
+        resetBtn.addActionListener(e -> resetVisualSim());
+        configPanel.add(resetBtn);
+
         controlPanel.add(configPanel);
 
+        // 2. Sliders
         JPanel sliderPanel = new JPanel();
         sliderPanel.setBackground(new Color(30, 30, 30));
         JLabel speedLabel = new JLabel("Time Scale: 1x");
@@ -132,29 +144,25 @@ public class Telemetry extends JFrame {
         sliderPanel.add(speedSlider);
         controlPanel.add(sliderPanel);
 
+        // 3. Actions
         JPanel buttonPanel = new JPanel();
         buttonPanel.setBackground(new Color(30, 30, 30));
 
-        startVisualBtn = new JButton("Start Visual Sim");
-        JButton hideVisualBtn = new JButton("Close/Hide Visual");
-        JButton addHeadlessBtn = new JButton("Add Background Sim");
+        startVisualBtn = new JButton("Launch Visual Sim");
+        JButton addHeadlessBtn = new JButton("Add Background Worker");
         JButton stopBtn = new JButton("Kill Selected");
 
         startVisualBtn.setBackground(new Color(59, 130, 246));
         startVisualBtn.setForeground(Color.WHITE);
-        hideVisualBtn.setBackground(new Color(100, 100, 100));
-        hideVisualBtn.setForeground(Color.WHITE);
         addHeadlessBtn.setBackground(new Color(74, 222, 128));
         stopBtn.setBackground(new Color(239, 68, 68));
         stopBtn.setForeground(Color.WHITE);
 
         startVisualBtn.addActionListener(e -> launchVisual());
-        hideVisualBtn.addActionListener(e -> hideVisual());
         addHeadlessBtn.addActionListener(e -> spawnHeadless());
         stopBtn.addActionListener(e -> stopSelectedSimulation());
 
         buttonPanel.add(startVisualBtn);
-        buttonPanel.add(hideVisualBtn);
         buttonPanel.add(addHeadlessBtn);
         buttonPanel.add(stopBtn);
         controlPanel.add(buttonPanel);
@@ -164,67 +172,58 @@ public class Telemetry extends JFrame {
         return panel;
     }
 
-    private void handleSimSwitch(String id) {
-        if (Main.instance == null) {
-            JOptionPane.showMessageDialog(this, "Visual Simulation not launched yet. Click 'Start Visual Sim' first.");
-            return;
-        }
+    private void resetVisualSim() {
+        updateSettingsFromUI();
+        String selectedMode = (String) modeSelector.getSelectedItem();
+        int popA = parse(primaryPopField.getText(), 40);
+        int popB = parse(secondaryPopField.getText(), 5);
 
-        // Logic: If we are ALREADY viewing this sim, open the Details Tab
-        if (id.equals(currentViewedId)) {
-            openDetailsTab(id);
-        } else {
-            // Otherwise, switch the visualizer to it
-            currentViewedId = id; // Update state
-            if (id.equals("Visual-Sim-1")) {
-                Main.instance.viewLocal();
-            } else if (activeSims.containsKey(id)) {
-                Main.instance.viewRemote(activeSims.get(id));
-            }
-        }
-    }
-
-    private void openDetailsTab(String id) {
-        // Check if tab already exists
-        int index = tabbedPane.indexOfTab("Details: " + id);
-        if (index != -1) {
-            tabbedPane.setSelectedIndex(index);
-            return;
-        }
-
-        // Gather Data Source
-        World w = null;
-        Object lock = null;
-
-        if (id.equals("Visual-Sim-1")) {
-            if (Main.instance != null) {
-                w = Main.instance.localWorld;
-                lock = Main.instance.localWorld; // Main locks on localWorld when viewing it
-            }
-        } else if (activeSims.containsKey(id)) {
-            HeadlessSimulation sim = activeSims.get(id);
-            w = sim.world;
-            lock = sim.lock;
-        }
-
-        if (w != null) {
-            SimDetailsPanel details = new SimDetailsPanel(id, w, lock, tabbedPane);
-            tabbedPane.addTab("Details: " + id, details);
-            tabbedPane.setSelectedComponent(details);
-        }
-    }
-
-    private void hideVisual() {
         if (Main.instance != null) {
-            Main.instance.hideWindow();
+            Main.instance.resetWorld(selectedMode, popA, popB);
+        } else {
+            launchVisual();
         }
+    }
+
+    private void launchVisual() {
+        updateSettingsFromUI();
+        String selectedMode = (String) modeSelector.getSelectedItem();
+        int popA = parse(primaryPopField.getText(), 40);
+        int popB = parse(secondaryPopField.getText(), 5);
+
+        // Pass to Main static context before thread start
+        Main.INITIAL_MODE = selectedMode;
+        Main.INITIAL_POP_A = popA;
+        Main.INITIAL_POP_B = popB;
+
+        if (Main.instance != null) {
+            Main.instance.viewLocal();
+        } else {
+            new Thread(() -> PApplet.main(Main.class.getName())).start();
+        }
+        startVisualBtn.setEnabled(false);
+        currentViewedId = "Visual-Sim-1";
+    }
+
+    private int parse(String txt, int def) {
+        try {
+            return Integer.parseInt(txt);
+        } catch (NumberFormatException e) {
+            return def;
+        }
+    }
+
+    // --- Rest of the class remains identical ---
+    private void hideVisual() {
+        if (Main.instance != null)
+            Main.instance.hideWindow();
     }
 
     private JTextField createInput(String label, String val, JPanel parent) {
         JLabel l = new JLabel(label);
         l.setForeground(Color.LIGHT_GRAY);
         parent.add(l);
-        JTextField tf = new JTextField(val, 5);
+        JTextField tf = new JTextField(val, 3);
         parent.add(tf);
         return tf;
     }
@@ -238,26 +237,12 @@ public class Telemetry extends JFrame {
         }
     }
 
-    private void launchVisual() {
-        updateSettingsFromUI();
-        if (Main.instance != null) {
-            Main.instance.viewLocal();
-        } else {
-            new Thread(() -> PApplet.main(Main.class.getName())).start();
-        }
-        startVisualBtn.setEnabled(false);
-        currentViewedId = "Visual-Sim-1"; // Reset state
-    }
-
     private void spawnHeadless() {
         updateSettingsFromUI();
         simCounter++;
         String id = "Worker-" + simCounter;
-        int w = SimSettings.worldWidth;
-        int h = SimSettings.worldHeight;
-        int d = SimSettings.worldDepth;
-
-        HeadlessSimulation sim = new HeadlessSimulation(id, this, w, h, d);
+        HeadlessSimulation sim = new HeadlessSimulation(id, this, SimSettings.worldWidth, SimSettings.worldHeight,
+                SimSettings.worldDepth);
         activeSims.put(id, sim);
         new Thread(sim).start();
     }
@@ -267,7 +252,6 @@ public class Telemetry extends JFrame {
         if (row == -1)
             return;
         String id = (String) tableModel.getValueAt(row, 0);
-
         if (activeSims.containsKey(id)) {
             activeSims.get(id).stop();
             activeSims.remove(id);
@@ -278,6 +262,47 @@ public class Telemetry extends JFrame {
         tableModel.removeRow(row);
         rowMap.remove(id);
         reindexRows();
+    }
+
+    private void handleSimSwitch(String id) {
+        if (Main.instance == null) {
+            JOptionPane.showMessageDialog(this, "Visual Simulation not launched.");
+            return;
+        }
+        if (id.equals(currentViewedId)) {
+            openDetailsTab(id);
+        } else {
+            currentViewedId = id;
+            if (id.equals("Visual-Sim-1"))
+                Main.instance.viewLocal();
+            else if (activeSims.containsKey(id))
+                Main.instance.viewRemote(activeSims.get(id));
+        }
+    }
+
+    private void openDetailsTab(String id) {
+        int index = tabbedPane.indexOfTab("Details: " + id);
+        if (index != -1) {
+            tabbedPane.setSelectedIndex(index);
+            return;
+        }
+        World w = null;
+        Object lock = null;
+        if (id.equals("Visual-Sim-1")) {
+            if (Main.instance != null) {
+                w = Main.instance.localWorld;
+                lock = Main.instance.localWorld;
+            }
+        } else if (activeSims.containsKey(id)) {
+            HeadlessSimulation sim = activeSims.get(id);
+            w = sim.world;
+            lock = sim.lock;
+        }
+        if (w != null) {
+            SimDetailsPanel details = new SimDetailsPanel(id, w, lock, tabbedPane);
+            tabbedPane.addTab("Details: " + id, details);
+            tabbedPane.setSelectedComponent(details);
+        }
     }
 
     private void reindexRows() {
