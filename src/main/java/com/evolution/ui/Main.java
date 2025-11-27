@@ -7,11 +7,10 @@ import processing.opengl.PJOGL;
 import com.evolution.core.SimSettings;
 import com.evolution.core.World;
 import com.evolution.core.Agent;
-import com.evolution.impl.bio.Bacterium;
-import com.evolution.impl.bio.HostCell;
-import com.evolution.impl.social.Voter;
-import com.evolution.impl.traffic.Car;
 import com.evolution.headless.HeadlessSimulation;
+
+// --- FACTORY IMPORT ---
+import com.evolution.impl.AgentSpawner;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -73,9 +72,7 @@ public class Main extends PApplet {
         reloadSimulation(INIT_W, INIT_H, INIT_D, INIT_COMPOSITION);
     }
 
-    // --- THE COMPOSITOR ENGINE ---
     public void reloadSimulation(int w, int h, int d, Map<String, Integer> composition) {
-        // Critical Section: Stop drawing while we replace the universe
         synchronized (worldLock) {
             // 1. Update Global Settings
             SimSettings.worldWidth = w;
@@ -88,32 +85,11 @@ public class Main extends PApplet {
 
             System.out.println("--- RELOADING WORLD [" + w + "x" + h + "x" + d + "] ---");
 
-            // 3. Spawn Agents based on Recipe
+            // DESIGN PATTERN: Factory
+            // Replaces the large switch statement.
+            // We pass 'this' (Main) because we are the PApplet renderer.
             for (Map.Entry<String, Integer> entry : composition.entrySet()) {
-                String type = entry.getKey();
-                int count = entry.getValue();
-
-                System.out.println(" + Adding " + count + " " + type);
-
-                switch (type) {
-                    case "Bacterium":
-                        localWorld.spawnRandom((x, y, z) -> new Bacterium(this, localWorld, x, y, z), count);
-                        break;
-                    case "Host Cell":
-                        localWorld.spawnRandom((x, y, z) -> new HostCell(this, localWorld, x, y, z), count);
-                        break;
-                    case "Voter":
-                        localWorld.spawnRandom((x, y, z) -> new Voter(this, localWorld, x, y, z), count);
-                        break;
-                    case "Car":
-                        // Traffic needs grid alignment
-                        localWorld.spawnRandom((x, y, z) -> {
-                            int rx = (x / 2) * 2;
-                            int ry = (y / 2) * 2;
-                            return new Car(this, localWorld, rx, ry, 0);
-                        }, count);
-                        break;
-                }
+                AgentSpawner.spawn(entry.getKey(), entry.getValue(), localWorld, this);
             }
         }
     }
