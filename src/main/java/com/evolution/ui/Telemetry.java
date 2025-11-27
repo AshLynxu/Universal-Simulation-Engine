@@ -32,11 +32,13 @@ public class Telemetry extends JFrame {
     private JTabbedPane tabbedPane;
     private JTextField widthField, heightField, depthField;
     private JButton startVisualBtn;
-    private JComboBox<String> modeSelector;
 
-    // NEW FIELDS
-    private JTextField primaryPopField;
-    private JTextField secondaryPopField;
+    // --- RECIPE COMPONENTS ---
+    private JComboBox<String> agentTypeSelector;
+    private JTextField countField;
+    private DefaultListModel<String> recipeListModel;
+    private JList<String> recipeList;
+    private Map<String, Integer> currentRecipeMap;
 
     private String currentViewedId = "Visual-Sim-1";
 
@@ -45,8 +47,9 @@ public class Telemetry extends JFrame {
 
         activeSims = new HashMap<>();
         terminatedSims = Collections.synchronizedSet(new HashSet<>());
+        currentRecipeMap = new HashMap<>();
 
-        setSize(950, 650);
+        setSize(1000, 700);
         setLocation(50, 50);
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
 
@@ -64,7 +67,7 @@ public class Telemetry extends JFrame {
     private JPanel createDashboardPanel() {
         JPanel panel = new JPanel(new BorderLayout());
 
-        // --- Table ---
+        // --- 1. STATS TABLE ---
         String[] columns = { "Sim ID", "Total", "Bac", "Host", "Voter", "Avg Var 1", "Avg Var 2", "FPS", "Size" };
         tableModel = new DefaultTableModel(columns, 0) {
             @Override
@@ -76,6 +79,7 @@ public class Telemetry extends JFrame {
         rowMap = new HashMap<>();
         table.getColumnModel().getColumn(0).setPreferredWidth(100);
 
+        // Double-click to view
         table.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
@@ -96,127 +100,215 @@ public class Telemetry extends JFrame {
         table.setFont(new Font("Consolas", Font.PLAIN, 14));
         panel.add(scrollPane, BorderLayout.CENTER);
 
-        // --- CONTROLS ---
+        // --- 2. CONTROL PANEL ---
         JPanel controlPanel = new JPanel();
         controlPanel.setLayout(new BoxLayout(controlPanel, BoxLayout.Y_AXIS));
         controlPanel.setBackground(new Color(30, 30, 30));
 
-        // 1. Config
+        // A. World Config
         JPanel configPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
         configPanel.setBackground(new Color(30, 30, 30));
-        configPanel.setBorder(BorderFactory.createTitledBorder(null, "World Configuration", 0, 0, null, Color.WHITE));
+        configPanel.setBorder(BorderFactory.createTitledBorder(null, "1. World Dimensions", 0, 0, null, Color.WHITE));
 
         widthField = createInput("W:", "40", configPanel);
         heightField = createInput("H:", "30", configPanel);
         depthField = createInput("D:", "40", configPanel);
-
-        // NEW: Agent Counts
-        primaryPopField = createInput("Pop A:", "40", configPanel);
-        secondaryPopField = createInput("Pop B:", "5", configPanel);
-
-        JLabel modeLabel = new JLabel("  Mode: ");
-        modeLabel.setForeground(Color.LIGHT_GRAY);
-        configPanel.add(modeLabel);
-
-        String[] modes = { "Biology", "Traffic", "Social" };
-        modeSelector = new JComboBox<>(modes);
-        configPanel.add(modeSelector);
-
-        JButton resetBtn = new JButton("Reset / Load");
-        resetBtn.setBackground(new Color(255, 140, 0));
-        resetBtn.addActionListener(e -> resetVisualSim());
-        configPanel.add(resetBtn);
-
         controlPanel.add(configPanel);
 
-        // 2. Sliders
-        JPanel sliderPanel = new JPanel();
-        sliderPanel.setBackground(new Color(30, 30, 30));
-        JLabel speedLabel = new JLabel("Time Scale: 1x");
-        speedLabel.setForeground(Color.WHITE);
+        // B. Recipe Builder
+        JPanel recipePanel = new JPanel(new BorderLayout());
+        recipePanel.setBackground(new Color(30, 30, 30));
+        recipePanel.setBorder(
+                BorderFactory.createTitledBorder(null, "2. Simulation Composition", 0, 0, null, Color.WHITE));
+
+        JPanel inputRow = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        inputRow.setBackground(new Color(30, 30, 30));
+
+        String[] agentTypes = { "Bacterium", "Host Cell", "Voter", "Car" };
+        agentTypeSelector = new JComboBox<>(agentTypes);
+        inputRow.add(agentTypeSelector);
+
+        inputRow.add(new JLabel(" Count: "));
+        countField = new JTextField("20", 4);
+        inputRow.add(countField);
+
+        JButton addAgentBtn = new JButton("Add");
+        addAgentBtn.setBackground(new Color(100, 100, 100));
+        addAgentBtn.setForeground(Color.WHITE);
+        addAgentBtn.addActionListener(e -> addToRecipe());
+        inputRow.add(addAgentBtn);
+
+        JButton clearBtn = new JButton("Clear List");
+        clearBtn.setBackground(new Color(80, 50, 50));
+        clearBtn.setForeground(Color.WHITE);
+        clearBtn.addActionListener(e -> clearRecipe());
+        inputRow.add(clearBtn);
+
+        recipePanel.add(inputRow, BorderLayout.NORTH);
+
+        recipeListModel = new DefaultListModel<>();
+        recipeList = new JList<>(recipeListModel);
+        recipeList.setBackground(new Color(50, 50, 55));
+        recipeList.setForeground(Color.ORANGE);
+        JScrollPane listScroll = new JScrollPane(recipeList);
+        listScroll.setPreferredSize(new Dimension(300, 80));
+        recipePanel.add(listScroll, BorderLayout.CENTER);
+
+        controlPanel.add(recipePanel);
+
+        // C. Execution Control
+        JPanel actionPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        actionPanel.setBackground(new Color(30, 30, 30));
+        actionPanel.setBorder(BorderFactory.createTitledBorder(null, "3. Execution", 0, 0, null, Color.WHITE));
+
+        JButton buildAndRunBtn = new JButton("BUILD & RUN VISUAL");
+        buildAndRunBtn.setBackground(new Color(0, 150, 0));
+        buildAndRunBtn.setForeground(Color.WHITE);
+        buildAndRunBtn.addActionListener(e -> runSimulationRecipe());
+        actionPanel.add(buildAndRunBtn);
+
+        JButton addHeadlessBtn = new JButton("Run Background Sim");
+        addHeadlessBtn.setBackground(new Color(70, 130, 180));
+        addHeadlessBtn.setForeground(Color.WHITE);
+        addHeadlessBtn.addActionListener(e -> spawnHeadless());
+        actionPanel.add(addHeadlessBtn);
+
+        JButton stopBtn = new JButton("Kill Selected");
+        stopBtn.setBackground(new Color(200, 60, 60));
+        stopBtn.setForeground(Color.WHITE);
+        stopBtn.addActionListener(e -> stopSelectedSimulation());
+        actionPanel.add(stopBtn);
+
+        startVisualBtn = new JButton("Re-Open Window");
+        startVisualBtn.addActionListener(e -> launchWindowOnly());
+        actionPanel.add(startVisualBtn);
+
         JSlider speedSlider = new JSlider(0, 20, 1);
         speedSlider.setBackground(new Color(30, 30, 30));
         speedSlider.addChangeListener(e -> {
             simulationSpeed = speedSlider.getValue();
-            speedLabel.setText(simulationSpeed == 0 ? "Time Scale: PAUSED" : "Time Scale: " + simulationSpeed + "x");
         });
-        sliderPanel.add(speedLabel);
-        sliderPanel.add(speedSlider);
-        controlPanel.add(sliderPanel);
+        actionPanel.add(new JLabel(" Speed: "));
+        actionPanel.add(speedSlider);
 
-        // 3. Actions
-        JPanel buttonPanel = new JPanel();
-        buttonPanel.setBackground(new Color(30, 30, 30));
-
-        startVisualBtn = new JButton("Launch Visual Sim");
-        JButton addHeadlessBtn = new JButton("Add Background Worker");
-        JButton stopBtn = new JButton("Kill Selected");
-
-        startVisualBtn.setBackground(new Color(59, 130, 246));
-        startVisualBtn.setForeground(Color.WHITE);
-        addHeadlessBtn.setBackground(new Color(74, 222, 128));
-        stopBtn.setBackground(new Color(239, 68, 68));
-        stopBtn.setForeground(Color.WHITE);
-
-        startVisualBtn.addActionListener(e -> launchVisual());
-        addHeadlessBtn.addActionListener(e -> spawnHeadless());
-        stopBtn.addActionListener(e -> stopSelectedSimulation());
-
-        buttonPanel.add(startVisualBtn);
-        buttonPanel.add(addHeadlessBtn);
-        buttonPanel.add(stopBtn);
-        controlPanel.add(buttonPanel);
+        controlPanel.add(actionPanel);
 
         panel.add(controlPanel, BorderLayout.SOUTH);
-
         return panel;
     }
 
-    private void resetVisualSim() {
-        updateSettingsFromUI();
-        String selectedMode = (String) modeSelector.getSelectedItem();
-        int popA = parse(primaryPopField.getText(), 40);
-        int popB = parse(secondaryPopField.getText(), 5);
+    // --- RECIPE LOGIC ---
+    private void addToRecipe() {
+        String type = (String) agentTypeSelector.getSelectedItem();
+        int count = 0;
+        try {
+            count = Integer.parseInt(countField.getText());
+        } catch (NumberFormatException e) {
+            JOptionPane.showMessageDialog(this, "Invalid number");
+            return;
+        }
+        if (count <= 0)
+            return;
+        currentRecipeMap.put(type, currentRecipeMap.getOrDefault(type, 0) + count);
+        refreshRecipeList();
+    }
 
-        if (Main.instance != null) {
-            Main.instance.resetWorld(selectedMode, popA, popB);
-        } else {
-            launchVisual();
+    private void clearRecipe() {
+        currentRecipeMap.clear();
+        refreshRecipeList();
+    }
+
+    private void refreshRecipeList() {
+        recipeListModel.clear();
+        for (Map.Entry<String, Integer> entry : currentRecipeMap.entrySet()) {
+            recipeListModel.addElement(" + " + entry.getValue() + " x " + entry.getKey());
         }
     }
 
-    private void launchVisual() {
+    // --- VISUAL EXECUTION ---
+    private void runSimulationRecipe() {
         updateSettingsFromUI();
-        String selectedMode = (String) modeSelector.getSelectedItem();
-        int popA = parse(primaryPopField.getText(), 40);
-        int popB = parse(secondaryPopField.getText(), 5);
 
-        // Pass to Main static context before thread start
-        Main.INITIAL_MODE = selectedMode;
-        Main.INITIAL_POP_A = popA;
-        Main.INITIAL_POP_B = popB;
+        int w = SimSettings.worldWidth;
+        int h = SimSettings.worldHeight;
+        int d = SimSettings.worldDepth;
 
+        // Update Static Context for Main to see
+        Main.INIT_W = w;
+        Main.INIT_H = h;
+        Main.INIT_D = d;
+        Main.INIT_COMPOSITION = new HashMap<>(currentRecipeMap);
+
+        if (Main.instance != null) {
+            // Hot Reload existing window
+            Main.instance.reloadSimulation(w, h, d, Main.INIT_COMPOSITION);
+        } else {
+            // Launch new thread
+            launchWindowOnly();
+        }
+    }
+
+    private void launchWindowOnly() {
         if (Main.instance != null) {
             Main.instance.viewLocal();
         } else {
             new Thread(() -> PApplet.main(Main.class.getName())).start();
         }
         startVisualBtn.setEnabled(false);
-        currentViewedId = "Visual-Sim-1";
     }
 
-    private int parse(String txt, int def) {
-        try {
-            return Integer.parseInt(txt);
-        } catch (NumberFormatException e) {
-            return def;
+    // --- HEADLESS EXECUTION (COMPLETE) ---
+    private void spawnHeadless() {
+        updateSettingsFromUI();
+        simCounter++;
+        String id = "Worker-" + simCounter;
+
+        // Pass the CURRENT recipe to the headless worker
+        Map<String, Integer> workerRecipe = new HashMap<>(currentRecipeMap);
+
+        HeadlessSimulation sim = new HeadlessSimulation(
+                id,
+                this,
+                SimSettings.worldWidth,
+                SimSettings.worldHeight,
+                SimSettings.worldDepth,
+                workerRecipe);
+
+        activeSims.put(id, sim);
+        new Thread(sim).start();
+    }
+
+    private void stopSelectedSimulation() {
+        int row = table.getSelectedRow();
+        if (row == -1)
+            return;
+        String id = (String) tableModel.getValueAt(row, 0);
+
+        if (activeSims.containsKey(id)) {
+            activeSims.get(id).stop();
+            activeSims.remove(id);
+            terminatedSims.add(id);
+        } else if (id.equals("Visual-Sim-1")) {
+            hideVisual();
+        }
+        tableModel.removeRow(row);
+        rowMap.remove(id);
+        reindexRows();
+    }
+
+    private void hideVisual() {
+        if (Main.instance != null) {
+            Main.instance.hideWindow();
         }
     }
 
-    // --- Rest of the class remains identical ---
-    private void hideVisual() {
-        if (Main.instance != null)
-            Main.instance.hideWindow();
+    // --- UTILS ---
+    private void reindexRows() {
+        rowMap.clear();
+        for (int i = 0; i < tableModel.getRowCount(); i++) {
+            String id = (String) tableModel.getValueAt(i, 0);
+            rowMap.put(id, i);
+        }
     }
 
     private JTextField createInput(String label, String val, JPanel parent) {
@@ -237,33 +329,6 @@ public class Telemetry extends JFrame {
         }
     }
 
-    private void spawnHeadless() {
-        updateSettingsFromUI();
-        simCounter++;
-        String id = "Worker-" + simCounter;
-        HeadlessSimulation sim = new HeadlessSimulation(id, this, SimSettings.worldWidth, SimSettings.worldHeight,
-                SimSettings.worldDepth);
-        activeSims.put(id, sim);
-        new Thread(sim).start();
-    }
-
-    private void stopSelectedSimulation() {
-        int row = table.getSelectedRow();
-        if (row == -1)
-            return;
-        String id = (String) tableModel.getValueAt(row, 0);
-        if (activeSims.containsKey(id)) {
-            activeSims.get(id).stop();
-            activeSims.remove(id);
-            terminatedSims.add(id);
-        } else if (id.equals("Visual-Sim-1")) {
-            hideVisual();
-        }
-        tableModel.removeRow(row);
-        rowMap.remove(id);
-        reindexRows();
-    }
-
     private void handleSimSwitch(String id) {
         if (Main.instance == null) {
             JOptionPane.showMessageDialog(this, "Visual Simulation not launched.");
@@ -273,10 +338,11 @@ public class Telemetry extends JFrame {
             openDetailsTab(id);
         } else {
             currentViewedId = id;
-            if (id.equals("Visual-Sim-1"))
+            if (id.equals("Visual-Sim-1")) {
                 Main.instance.viewLocal();
-            else if (activeSims.containsKey(id))
+            } else if (activeSims.containsKey(id)) {
                 Main.instance.viewRemote(activeSims.get(id));
+            }
         }
     }
 
@@ -288,28 +354,22 @@ public class Telemetry extends JFrame {
         }
         World w = null;
         Object lock = null;
+
         if (id.equals("Visual-Sim-1")) {
             if (Main.instance != null) {
                 w = Main.instance.localWorld;
-                lock = Main.instance.localWorld;
+                lock = Main.instance.worldLock;
             }
         } else if (activeSims.containsKey(id)) {
             HeadlessSimulation sim = activeSims.get(id);
             w = sim.world;
             lock = sim.lock;
         }
+
         if (w != null) {
             SimDetailsPanel details = new SimDetailsPanel(id, w, lock, tabbedPane);
             tabbedPane.addTab("Details: " + id, details);
             tabbedPane.setSelectedComponent(details);
-        }
-    }
-
-    private void reindexRows() {
-        rowMap.clear();
-        for (int i = 0; i < tableModel.getRowCount(); i++) {
-            String id = (String) tableModel.getValueAt(i, 0);
-            rowMap.put(id, i);
         }
     }
 

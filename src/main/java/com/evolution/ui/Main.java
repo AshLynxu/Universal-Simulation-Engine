@@ -13,11 +13,19 @@ import com.evolution.impl.social.Voter;
 import com.evolution.impl.traffic.Car;
 import com.evolution.headless.HeadlessSimulation;
 
+import java.util.HashMap;
+import java.util.Map;
+
 public class Main extends PApplet {
 
     public static Main instance;
     String simId = "Visual-Sim-1";
+
+    // THE WORLD & LOCK
+    // We need a dedicated lock because 'localWorld' reference changes during resize
+    public final Object worldLock = new Object();
     public World localWorld;
+
     HeadlessSimulation watchedSim = null;
     static Telemetry telemetryWindow;
     Agent selectedAgent = null;
@@ -32,10 +40,9 @@ public class Main extends PApplet {
     double accumulator = 0;
     final double NS_PER_TICK = 1_000_000_000.0 / 64.0;
 
-    // --- SETTINGS TRANSFER VARIABLES ---
-    public static String INITIAL_MODE = "Biology";
-    public static int INITIAL_POP_A = 40; // Default Main Pop
-    public static int INITIAL_POP_B = 5; // Default Secondary Pop
+    // --- STATIC CONFIG FOR INITIAL LAUNCH ---
+    public static int INIT_W = 40, INIT_H = 30, INIT_D = 40;
+    public static Map<String, Integer> INIT_COMPOSITION = new HashMap<>();
 
     public static void main(String[] args) {
         telemetryWindow = new Telemetry();
@@ -61,54 +68,57 @@ public class Main extends PApplet {
         endPGL();
 
         lastTime = System.nanoTime();
-        localWorld = new World(SimSettings.worldWidth, SimSettings.worldHeight, SimSettings.worldDepth);
 
-        // USE THE STATIC CONFIGURATION
-        resetWorld(INITIAL_MODE, INITIAL_POP_A, INITIAL_POP_B);
+        // Load the static configuration passed from Telemetry
+        reloadSimulation(INIT_W, INIT_H, INIT_D, INIT_COMPOSITION);
     }
 
-    // --- UPDATED RESET METHOD ---
-    public void resetWorld(String mode, int primaryCount, int secondaryCount) {
-        synchronized (localWorld) {
-            localWorld.population.clear();
-            localWorld.spatialHash.clear();
+    // --- THE COMPOSITOR ENGINE ---
+    public void reloadSimulation(int w, int h, int d, Map<String, Integer> composition) {
+        // Critical Section: Stop drawing while we replace the universe
+        synchronized (worldLock) {
+            // 1. Update Global Settings
+            SimSettings.worldWidth = w;
+            SimSettings.worldHeight = h;
+            SimSettings.worldDepth = d;
+
+            // 2. Create Fresh World (Resizes Spatial Hash)
+            localWorld = new World(w, h, d);
             localWorld.tickCount = 0;
 
-            System.out.println("Loading Mode: " + mode + " | Pop: " + primaryCount + " / " + secondaryCount);
+            System.out.println("--- RELOADING WORLD [" + w + "x" + h + "x" + d + "] ---");
 
-            switch (mode) {
-                case "Traffic":
-                    spawnTraffic(primaryCount);
-                    break;
-                case "Social":
-                    spawnSocial(primaryCount);
-                    break;
-                case "Biology":
-                default:
-                    spawnBiology(primaryCount, secondaryCount);
-                    break;
+            // 3. Spawn Agents based on Recipe
+            for (Map.Entry<String, Integer> entry : composition.entrySet()) {
+                String type = entry.getKey();
+                int count = entry.getValue();
+
+                System.out.println(" + Adding " + count + " " + type);
+
+                switch (type) {
+                    case "Bacterium":
+                        localWorld.spawnRandom((x, y, z) -> new Bacterium(this, localWorld, x, y, z), count);
+                        break;
+                    case "Host Cell":
+                        localWorld.spawnRandom((x, y, z) -> new HostCell(this, localWorld, x, y, z), count);
+                        break;
+                    case "Voter":
+                        localWorld.spawnRandom((x, y, z) -> new Voter(this, localWorld, x, y, z), count);
+                        break;
+                    case "Car":
+                        // Traffic needs grid alignment
+                        localWorld.spawnRandom((x, y, z) -> {
+                            int rx = (x / 2) * 2;
+                            int ry = (y / 2) * 2;
+                            return new Car(this, localWorld, rx, ry, 0);
+                        }, count);
+                        break;
+                }
             }
         }
     }
 
-    private void spawnBiology(int bacCount, int hostCount) {
-        localWorld.spawnRandom((x, y, z) -> new Bacterium(this, localWorld, x, y, z), bacCount);
-        localWorld.spawnRandom((x, y, z) -> new HostCell(this, localWorld, x, y, z), hostCount);
-    }
-
-    private void spawnSocial(int count) {
-        localWorld.spawnRandom((x, y, z) -> new Voter(this, localWorld, x, y, z), count);
-    }
-
-    private void spawnTraffic(int count) {
-        localWorld.spawnRandom((x, y, z) -> {
-            int roadX = (x / 2) * 2;
-            int roadY = (y / 2) * 2;
-            return new Car(this, localWorld, roadX, roadY, 0);
-        }, count);
-    }
-
-    // ... View/Draw methods remain the same ...
+    // ... View logic ...
     public void viewLocal() {
         this.watchedSim = null;
         surface.setVisible(true);
@@ -131,13 +141,17 @@ public class Main extends PApplet {
         background(30, 30, 35);
         int speed = (telemetryWindow != null) ? telemetryWindow.simulationSpeed : 1;
 
+        // Determine which world we are viewing
         World activeWorld = (watchedSim != null) ? watchedSim.world : localWorld;
-        Object lock = (watchedSim != null) ? watchedSim.world : localWorld;
+        // Determine the lock. If local, use our NEW worldLock. If remote, use the sim's
+        // lock.
+        Object lock = (watchedSim != null) ? watchedSim.world : worldLock;
 
         long now = System.nanoTime();
         float dt = (float) ((now - lastTime) / 1_000_000_000.0);
 
         if (watchedSim == null) {
+            // CPU Logic
             double frameTime = (now - lastTime);
             lastTime = now;
             if (frameTime > 250_000_000)
@@ -145,7 +159,9 @@ public class Main extends PApplet {
             accumulator += frameTime * speed;
 
             long logicStart = System.nanoTime();
-            synchronized (localWorld) {
+
+            // SYNCHRONIZED LOGIC
+            synchronized (worldLock) {
                 while (accumulator >= NS_PER_TICK) {
                     localWorld.update();
                     accumulator -= NS_PER_TICK;
@@ -167,18 +183,23 @@ public class Main extends PApplet {
     private void drawScene(World world, Object lockObj, float dt) {
         if (selectedAgent != null && selectedAgent.remove)
             selectedAgent = null;
+
         pushMatrix();
         lights();
+
+        // Camera Transform
         int cellSize = SimSettings.CELL_SIZE;
         float pixelW = world.width * cellSize;
         float pixelH = world.height * cellSize;
         float pixelD = world.depth * cellSize;
+
         translate(width / 2, height / 2, -pixelD / 2);
         scale(zoom);
         rotateX(rotX);
         rotateY(rotY);
         translate(-pixelW / 2, -pixelH / 2, pixelD / 2);
 
+        // Bounds
         pushMatrix();
         translate(pixelW / 2, pixelH / 2, -pixelD / 2);
         noFill();
@@ -188,6 +209,8 @@ public class Main extends PApplet {
 
         long renderStart = System.nanoTime();
         noStroke();
+
+        // SYNCHRONIZED RENDERING
         synchronized (lockObj) {
             if (world.population != null) {
                 if (useBatchRendering) {
@@ -205,6 +228,7 @@ public class Main extends PApplet {
                         handleSelection(a);
                     }
                 }
+                // Draw Selection Box
                 if (selectedAgent != null) {
                     pushMatrix();
                     translate(selectedAgent.visualPos.x, selectedAgent.visualPos.y, selectedAgent.visualPos.z);
@@ -219,10 +243,13 @@ public class Main extends PApplet {
         }
         long renderEnd = System.nanoTime();
         lastDrawTimeMs = lastDrawTimeMs * 0.9 + ((renderEnd - renderStart) / 1_000_000.0) * 0.1;
+
         popMatrix();
+
         if (checkSelection && selectedAgent != null)
             selectedAgent = null;
         checkSelection = false;
+
         HudOverlay.draw(this, frameRate, lastDrawTimeMs, lastLogicTimeMs, useBatchRendering);
     }
 
