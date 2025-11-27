@@ -11,6 +11,7 @@ import com.evolution.headless.HeadlessSimulation;
 import com.evolution.impl.bio.Bacterium;
 import com.evolution.impl.bio.HostCell;
 import com.evolution.impl.social.Voter;
+import com.evolution.impl.traffic.Car;
 
 public class Main extends PApplet {
 
@@ -60,9 +61,26 @@ public class Main extends PApplet {
     }
 
     private void spawnLocalAgents() {
-        localWorld.spawnRandom((x, y, z) -> new Bacterium(this, localWorld, x, y, z), 30);
-        localWorld.spawnRandom((x, y, z) -> new HostCell(this, localWorld, x, y, z), 5);
-        localWorld.spawnRandom((x, y, z) -> new Voter(this, localWorld, x, y, z), 50);
+        // Clear any default agents
+        localWorld.population.clear();
+        localWorld.spatialHash.clear();
+
+        System.out.println("Spawning Traffic Simulation...");
+
+        // Spawn 400 Cars
+        // We align them to a grid (roads) so they don't start inside each other
+        int carCount = 10000;
+
+        localWorld.spawnRandom((x, y, z) -> {
+            // SNAP TO ROAD GRID:
+            // Only place cars on coordinates divisible by 2 to create "lanes"
+            // This helps them align initially
+            int roadX = (x / 2) * 2;
+            int roadY = (y / 2) * 2;
+
+            // Force Z to 0 (Ground level)
+            return new Car(this, localWorld, roadX, roadY, 0);
+        }, carCount);
     }
 
     public void viewLocal() {
