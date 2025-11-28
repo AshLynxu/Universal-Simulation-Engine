@@ -6,69 +6,81 @@ import com.evolution.core.World;
 
 public class TrafficRules implements Behavior {
 
-    // 0=East (+X), 1=West (-X), 2=South (+Y), 3=North (-Y)
-    private int direction;
+    private int direction; // 0=E, 1=W, 2=S, 3=N
 
     public TrafficRules() {
-        // Pick a random start direction
         this.direction = (int) (Math.random() * 4);
     }
 
     @Override
     public void apply(Agent me, World world) {
-        // 1. Calculate the target coordinate based on direction
         int dx = 0, dy = 0;
-
         switch (direction) {
             case 0:
                 dx = 1;
-                break; // East
+                break;
             case 1:
                 dx = -1;
-                break; // West
+                break;
             case 2:
                 dy = 1;
-                break; // South
+                break;
             case 3:
                 dy = -1;
-                break; // North
+                break;
         }
 
-        // 2. Look Ahead (Traffic Logic)
-        // We check the coordinate we WANT to move to.
         int targetX = me.x + dx;
         int targetY = me.y + dy;
-        int targetZ = me.z; // Cars stay on the ground
 
-        // BOUNDARY CHECK: If hitting a wall, turn around immediately
-        if (targetX < 0 || targetX >= world.width || targetY < 0 || targetY >= world.height) {
-            pickNewDirection();
+        // 1. MAP CONSTRAINT: Is the target a road?
+        // If world has terrain, we strictly follow it.
+        if (world.hasTerrain && !world.isRoad(targetX, targetY, 0)) {
+            pickNewValidDirection(me, world);
             return;
         }
 
-        // COLLISION CHECK: Is someone already there?
-        if (world.isOccupied(targetX, targetY, targetZ)) {
-            // BRAKE! Do not move.
-            // Optional: Small chance to get impatient and try turning
-            if (Math.random() < 0.05) {
-                pickNewDirection();
-            }
+        // 2. COLLISION CHECK
+        if (world.isOccupied(targetX, targetY, me.z)) {
+            // Brake
+            if (Math.random() < 0.1)
+                pickNewValidDirection(me, world);
         } else {
-            // ROAD CLEAR: Move forward
             me.move(dx, dy, 0);
 
-            // 3. Intersection Logic
-            // If we hit a "grid intersection" (e.g., coordinates divisible by 10),
-            // there is a 30% chance we turn onto a new street.
-            if (me.x % 10 == 0 && me.y % 10 == 0) {
-                if (Math.random() < 0.3) {
-                    pickNewDirection();
-                }
+            // 3. INTERSECTION LOGIC
+            // If we can turn left or right onto another road, maybe do it
+            if (Math.random() < 0.2) {
+                // Check orthogonal directions
+                // (Simplified: just pick random and see if it sticks next frame)
+                pickNewValidDirection(me, world);
             }
         }
     }
 
-    private void pickNewDirection() {
-        this.direction = (int) (Math.random() * 4);
+    private void pickNewValidDirection(Agent me, World world) {
+        // Try to find a direction that leads to a road
+        int[] dirs = { 0, 1, 2, 3 };
+        // Shuffle simple (or just random pick)
+        int pick = (int) (Math.random() * 4);
+
+        // Basic lookahead
+        for (int i = 0; i < 4; i++) {
+            int d = (pick + i) % 4;
+            int tx = me.x, ty = me.y;
+            if (d == 0)
+                tx++;
+            else if (d == 1)
+                tx--;
+            else if (d == 2)
+                ty++;
+            else if (d == 3)
+                ty--;
+
+            if (world.isRoad(tx, ty, 0)) {
+                this.direction = d;
+                return;
+            }
+        }
     }
 }

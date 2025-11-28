@@ -8,10 +8,9 @@ import com.evolution.core.SimSettings;
 import com.evolution.core.World;
 import com.evolution.core.Agent;
 import com.evolution.headless.HeadlessSimulation;
-
-// --- FACTORY IMPORT ---
 import com.evolution.impl.AgentSpawner;
 
+import java.io.File;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -21,9 +20,18 @@ public class Main extends PApplet {
     String simId = "Visual-Sim-1";
 
     // THE WORLD & LOCK
-    // We need a dedicated lock because 'localWorld' reference changes during resize
     public final Object worldLock = new Object();
-    public World localWorld;
+    public volatile World localWorld;
+
+    // --- MAP CACHING ---
+    private static String cachedMapPath = "";
+    private static byte[][][] cachedTerrain = null;
+    private static int cachedW = 0, cachedH = 0;
+
+    // --- LOADING STATE ---
+    private volatile boolean isLoading = false;
+    private volatile float loadingProgress = 0.0f;
+    private volatile String loadingMessage = "";
 
     HeadlessSimulation watchedSim = null;
     static Telemetry telemetryWindow;
@@ -34,14 +42,19 @@ public class Main extends PApplet {
     double lastDrawTimeMs = 0;
     double lastLogicTimeMs = 0;
 
-    float rotX = -0.5f, rotY = 0.5f, zoom = 0.5f;
+    // --- CAMERA ---
+    float rotX = -0.5f, rotY = 0.5f;
+    float zoom = 0.5f;
+    float panX = 0, panY = 0;
+
     long lastTime = 0;
     double accumulator = 0;
     final double NS_PER_TICK = 1_000_000_000.0 / 64.0;
 
-    // --- STATIC CONFIG FOR INITIAL LAUNCH ---
+    // --- STATIC CONFIG ---
     public static int INIT_W = 40, INIT_H = 30, INIT_D = 40;
     public static Map<String, Integer> INIT_COMPOSITION = new HashMap<>();
+    public static String INIT_MAP_PATH = null;
 
     public static void main(String[] args) {
         telemetryWindow = new Telemetry();
@@ -66,35 +79,99 @@ public class Main extends PApplet {
         pgl.gl.setSwapInterval(0);
         endPGL();
 
+        // 1. Placeholder
+        localWorld = new World(INIT_W, INIT_H, INIT_D);
         lastTime = System.nanoTime();
 
-        // Load the static configuration passed from Telemetry
-        reloadSimulation(INIT_W, INIT_H, INIT_D, INIT_COMPOSITION);
+        // 2. Trigger async load
+        reloadSimulation(INIT_W, INIT_H, INIT_D, INIT_COMPOSITION, INIT_MAP_PATH);
     }
 
-    public void reloadSimulation(int w, int h, int d, Map<String, Integer> composition) {
-        synchronized (worldLock) {
-            // 1. Update Global Settings
-            SimSettings.worldWidth = w;
-            SimSettings.worldHeight = h;
-            SimSettings.worldDepth = d;
+    public void reloadSimulation(int w, int h, int d, Map<String, Integer> composition, String mapPath) {
+        // Start Loading State
+        isLoading = true;
+        loadingProgress = 0.0f;
+        loadingMessage = "Initializing...";
 
-            // 2. Create Fresh World (Resizes Spatial Hash)
-            localWorld = new World(w, h, d);
-            localWorld.tickCount = 0;
+        new Thread(() -> {
+            int finalW = w;
+            int finalH = h;
+            boolean mapIsCached = false;
 
-            System.out.println("--- RELOADING WORLD [" + w + "x" + h + "x" + d + "] ---");
-
-            // DESIGN PATTERN: Factory
-            // Replaces the large switch statement.
-            // We pass 'this' (Main) because we are the PApplet renderer.
-            for (Map.Entry<String, Integer> entry : composition.entrySet()) {
-                AgentSpawner.spawn(entry.getKey(), entry.getValue(), localWorld, this);
+            // 0. CHECK CACHE
+            if (mapPath != null && mapPath.equals(cachedMapPath) && cachedTerrain != null) {
+                loadingMessage = "Restoring Cache...";
+                loadingProgress = 0.5f;
+                finalW = cachedW;
+                finalH = cachedH;
+                mapIsCached = true;
+                try {
+                    Thread.sleep(200);
+                } catch (Exception e) {
+                } // Tiny visual pause
             }
-        }
+            // 1. DYNAMIC RESIZE
+            else if (mapPath != null && new File(mapPath).exists()) {
+                // Pass a lambda to update progress UI
+                int[] dims = com.evolution.io.OsmLoader.scanDimensions(mapPath, 4.0f, (msg, pct) -> {
+                    loadingMessage = msg;
+                    loadingProgress = pct * 0.2f; // Scanning is first 20%
+                });
+
+                if (dims != null) {
+                    finalW = dims[0];
+                    finalH = dims[1];
+                    panX = 0;
+                    panY = 0;
+                    zoom = Math.max(0.005f, 50.0f / Math.max(finalW, finalH));
+                }
+            }
+
+            // 2. BUILD WORLD
+            World tempWorld = new World(finalW, finalH, d);
+            tempWorld.tickCount = 0;
+
+            if (mapIsCached) {
+                tempWorld.terrain = cachedTerrain;
+                tempWorld.hasTerrain = true;
+                loadingProgress = 0.8f;
+            } else if (mapPath != null && new File(mapPath).exists()) {
+                // Pass lambda again, scaling progress from 20% to 90%
+                com.evolution.io.OsmLoader.load(tempWorld, mapPath, (msg, pct) -> {
+                    loadingMessage = msg;
+                    loadingProgress = 0.2f + (pct * 0.7f);
+                });
+
+                cachedMapPath = mapPath;
+                cachedTerrain = tempWorld.terrain;
+                cachedW = finalW;
+                cachedH = finalH;
+            }
+            // NOTE: Removed 'else' block that cleared cache.
+            // If mapPath is null, we just assume "No Map for THIS simulation",
+            // but we keep the static cache alive in case user re-selects it later.
+
+            // 3. SPAWN
+            loadingMessage = "Spawning Agents...";
+            loadingProgress = 0.95f;
+            for (Map.Entry<String, Integer> entry : composition.entrySet()) {
+                AgentSpawner.spawn(entry.getKey(), entry.getValue(), tempWorld, this);
+            }
+
+            // 4. SWAP
+            synchronized (worldLock) {
+                SimSettings.worldWidth = finalW;
+                SimSettings.worldHeight = finalH;
+                SimSettings.worldDepth = d;
+                localWorld = tempWorld;
+            }
+
+            // Finish
+            isLoading = false;
+
+        }).start();
     }
 
-    // ... View logic ...
     public void viewLocal() {
         this.watchedSim = null;
         surface.setVisible(true);
@@ -115,45 +192,71 @@ public class Main extends PApplet {
     @Override
     public void draw() {
         background(30, 30, 35);
+
+        // --- 1. HANDLE LOADING SCREEN ---
+        if (isLoading) {
+            drawLoadingScreen();
+            return; // Skip normal drawing
+        }
+
         int speed = (telemetryWindow != null) ? telemetryWindow.simulationSpeed : 1;
-
-        // Determine which world we are viewing
         World activeWorld = (watchedSim != null) ? watchedSim.world : localWorld;
-        // Determine the lock. If local, use our NEW worldLock. If remote, use the sim's
-        // lock.
-        Object lock = (watchedSim != null) ? watchedSim.world : worldLock;
+        if (activeWorld == null)
+            return;
 
+        Object lock = (watchedSim != null) ? watchedSim.world : worldLock;
         long now = System.nanoTime();
         float dt = (float) ((now - lastTime) / 1_000_000_000.0);
 
         if (watchedSim == null) {
-            // CPU Logic
             double frameTime = (now - lastTime);
             lastTime = now;
             if (frameTime > 250_000_000)
                 frameTime = 250_000_000;
             accumulator += frameTime * speed;
 
-            long logicStart = System.nanoTime();
-
-            // SYNCHRONIZED LOGIC
             synchronized (worldLock) {
                 while (accumulator >= NS_PER_TICK) {
-                    localWorld.update();
+                    if (localWorld != null)
+                        localWorld.update();
                     accumulator -= NS_PER_TICK;
                 }
             }
-            long logicEnd = System.nanoTime();
-            lastLogicTimeMs = lastLogicTimeMs * 0.9 + ((logicEnd - logicStart) / 1_000_000.0) * 0.1;
-
-            if (frameCount % 10 == 0 && telemetryWindow != null)
+            if (frameCount % 10 == 0 && telemetryWindow != null && localWorld != null)
                 reportTelemetry(localWorld, simId);
         } else {
             lastTime = now;
-            lastLogicTimeMs = 0;
         }
 
         drawScene(activeWorld, lock, dt);
+    }
+
+    private void drawLoadingScreen() {
+        hint(DISABLE_DEPTH_TEST);
+
+        fill(20, 20, 25, 200);
+        rect(0, 0, width, height);
+
+        float boxW = 400;
+        float boxH = 100;
+        float bx = width / 2 - boxW / 2;
+        float by = height / 2 - boxH / 2;
+
+        fill(50);
+        rect(bx, by + 40, boxW, 20, 10);
+
+        fill(0, 200, 100);
+        float fillW = boxW * constrain(loadingProgress, 0, 1);
+        rect(bx, by + 40, fillW, 20, 10);
+
+        fill(255);
+        textAlign(CENTER, CENTER);
+        textSize(20);
+        text(loadingMessage, width / 2, by + 10);
+        textSize(12);
+        text((int) (loadingProgress * 100) + "%", width / 2, by + 50);
+
+        hint(ENABLE_DEPTH_TEST);
     }
 
     private void drawScene(World world, Object lockObj, float dt) {
@@ -163,30 +266,30 @@ public class Main extends PApplet {
         pushMatrix();
         lights();
 
-        // Camera Transform
         int cellSize = SimSettings.CELL_SIZE;
         float pixelW = world.width * cellSize;
         float pixelH = world.height * cellSize;
         float pixelD = world.depth * cellSize;
 
-        translate(width / 2, height / 2, -pixelD / 2);
+        translate(width / 2 + panX, height / 2 + panY, -pixelD / 2);
         scale(zoom);
         rotateX(rotX);
         rotateY(rotY);
         translate(-pixelW / 2, -pixelH / 2, pixelD / 2);
 
-        // Bounds
+        // Wireframe Bounds
         pushMatrix();
         translate(pixelW / 2, pixelH / 2, -pixelD / 2);
         noFill();
-        stroke(100);
+        stroke(60);
         box(pixelW, pixelH, pixelD);
         popMatrix();
 
-        long renderStart = System.nanoTime();
-        noStroke();
+        if (world.hasTerrain) {
+            drawTerrain(world, cellSize);
+        }
 
-        // SYNCHRONIZED RENDERING
+        noStroke();
         synchronized (lockObj) {
             if (world.population != null) {
                 if (useBatchRendering) {
@@ -204,7 +307,6 @@ public class Main extends PApplet {
                         handleSelection(a);
                     }
                 }
-                // Draw Selection Box
                 if (selectedAgent != null) {
                     pushMatrix();
                     translate(selectedAgent.visualPos.x, selectedAgent.visualPos.y, selectedAgent.visualPos.z);
@@ -217,9 +319,6 @@ public class Main extends PApplet {
                 }
             }
         }
-        long renderEnd = System.nanoTime();
-        lastDrawTimeMs = lastDrawTimeMs * 0.9 + ((renderEnd - renderStart) / 1_000_000.0) * 0.1;
-
         popMatrix();
 
         if (checkSelection && selectedAgent != null)
@@ -227,6 +326,23 @@ public class Main extends PApplet {
         checkSelection = false;
 
         HudOverlay.draw(this, frameRate, lastDrawTimeMs, lastLogicTimeMs, useBatchRendering);
+    }
+
+    private void drawTerrain(World world, float scale) {
+        pushMatrix();
+        noStroke();
+        fill(80);
+        for (int x = 0; x < world.width; x++) {
+            for (int y = 0; y < world.height; y++) {
+                if (world.isRoad(x, y, 0)) {
+                    pushMatrix();
+                    translate(x * scale, y * scale, 1);
+                    rect(0, 0, scale, scale);
+                    popMatrix();
+                }
+            }
+        }
+        popMatrix();
     }
 
     private void handleSelection(Agent a) {
@@ -254,13 +370,22 @@ public class Main extends PApplet {
     }
 
     public void mouseDragged() {
-        rotY += (mouseX - pmouseX) * 0.01f;
-        rotX -= (mouseY - pmouseY) * 0.01f;
+        if (mouseButton == RIGHT) {
+            panX += (mouseX - pmouseX);
+            panY += (mouseY - pmouseY);
+        } else {
+            rotY += (mouseX - pmouseX) * 0.01f;
+            rotX -= (mouseY - pmouseY) * 0.01f;
+        }
     }
 
     public void mouseWheel(MouseEvent event) {
-        zoom -= event.getCount() * 0.05f;
-        zoom = constrain(zoom, 0.1f, 5.0f);
+        float e = event.getCount();
+        if (e > 0)
+            zoom *= 0.9f;
+        else
+            zoom *= 1.1f;
+        zoom = constrain(zoom, 0.002f, 20.0f);
     }
 
     public void mouseClicked(MouseEvent event) {

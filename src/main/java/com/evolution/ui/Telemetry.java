@@ -6,6 +6,7 @@ import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.io.File;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -40,6 +41,10 @@ public class Telemetry extends JFrame {
     private JList<String> recipeList;
     private Map<String, Integer> currentRecipeMap;
 
+    // --- MAP COMPONENTS ---
+    private File selectedMapFile = null;
+    private JLabel mapStatusLabel;
+
     private String currentViewedId = "Visual-Sim-1";
 
     public Telemetry() {
@@ -49,7 +54,7 @@ public class Telemetry extends JFrame {
         terminatedSims = Collections.synchronizedSet(new HashSet<>());
         currentRecipeMap = new HashMap<>();
 
-        setSize(1000, 700);
+        setSize(1000, 750);
         setLocation(50, 50);
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
 
@@ -79,7 +84,6 @@ public class Telemetry extends JFrame {
         rowMap = new HashMap<>();
         table.getColumnModel().getColumn(0).setPreferredWidth(100);
 
-        // Double-click to view
         table.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
@@ -105,21 +109,39 @@ public class Telemetry extends JFrame {
         controlPanel.setLayout(new BoxLayout(controlPanel, BoxLayout.Y_AXIS));
         controlPanel.setBackground(new Color(30, 30, 30));
 
-        // A. World Config
+        // A. World Config & Map Selection
         JPanel configPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
         configPanel.setBackground(new Color(30, 30, 30));
-        configPanel.setBorder(BorderFactory.createTitledBorder(null, "1. World Dimensions", 0, 0, null, Color.WHITE));
+        configPanel.setBorder(BorderFactory.createTitledBorder(null, "1. Environment", 0, 0, null, Color.WHITE));
 
         widthField = createInput("W:", "40", configPanel);
         heightField = createInput("H:", "30", configPanel);
         depthField = createInput("D:", "40", configPanel);
+
+        // MAP SELECTOR
+        JButton selectMapBtn = new JButton("Load .osm");
+        selectMapBtn.setBackground(new Color(60, 60, 70));
+        selectMapBtn.setForeground(Color.WHITE);
+        selectMapBtn.addActionListener(e -> selectMapFile());
+        configPanel.add(selectMapBtn);
+
+        // NEW: CLEAR MAP BUTTON
+        JButton clearMapBtn = new JButton("Clear");
+        clearMapBtn.setBackground(new Color(80, 50, 50));
+        clearMapBtn.setForeground(Color.WHITE);
+        clearMapBtn.addActionListener(e -> clearMapFile());
+        configPanel.add(clearMapBtn);
+
+        mapStatusLabel = new JLabel(" Map: [None]");
+        mapStatusLabel.setForeground(Color.GRAY);
+        configPanel.add(mapStatusLabel);
+
         controlPanel.add(configPanel);
 
         // B. Recipe Builder
         JPanel recipePanel = new JPanel(new BorderLayout());
         recipePanel.setBackground(new Color(30, 30, 30));
-        recipePanel.setBorder(
-                BorderFactory.createTitledBorder(null, "2. Simulation Composition", 0, 0, null, Color.WHITE));
+        recipePanel.setBorder(BorderFactory.createTitledBorder(null, "2. Composition", 0, 0, null, Color.WHITE));
 
         JPanel inputRow = new JPanel(new FlowLayout(FlowLayout.LEFT));
         inputRow.setBackground(new Color(30, 30, 30));
@@ -197,6 +219,23 @@ public class Telemetry extends JFrame {
         return panel;
     }
 
+    private void selectMapFile() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setCurrentDirectory(new File("."));
+        int returnVal = chooser.showOpenDialog(this);
+        if (returnVal == JFileChooser.APPROVE_OPTION) {
+            selectedMapFile = chooser.getSelectedFile();
+            mapStatusLabel.setText(" Map: " + selectedMapFile.getName());
+            mapStatusLabel.setForeground(Color.ORANGE);
+        }
+    }
+
+    private void clearMapFile() {
+        selectedMapFile = null;
+        mapStatusLabel.setText(" Map: [None]");
+        mapStatusLabel.setForeground(Color.GRAY);
+    }
+
     // --- RECIPE LOGIC ---
     private void addToRecipe() {
         String type = (String) agentTypeSelector.getSelectedItem();
@@ -232,16 +271,18 @@ public class Telemetry extends JFrame {
         int w = SimSettings.worldWidth;
         int h = SimSettings.worldHeight;
         int d = SimSettings.worldDepth;
+        String mapPath = (selectedMapFile != null) ? selectedMapFile.getAbsolutePath() : null;
 
-        // Update Static Context for Main to see
+        // Update Static Context for Main to see on startup
         Main.INIT_W = w;
         Main.INIT_H = h;
         Main.INIT_D = d;
         Main.INIT_COMPOSITION = new HashMap<>(currentRecipeMap);
+        Main.INIT_MAP_PATH = mapPath;
 
         if (Main.instance != null) {
-            // Hot Reload existing window
-            Main.instance.reloadSimulation(w, h, d, Main.INIT_COMPOSITION);
+            // Hot Reload
+            Main.instance.reloadSimulation(w, h, d, Main.INIT_COMPOSITION, mapPath);
         } else {
             // Launch new thread
             launchWindowOnly();
@@ -257,13 +298,12 @@ public class Telemetry extends JFrame {
         startVisualBtn.setEnabled(false);
     }
 
-    // --- HEADLESS EXECUTION (COMPLETE) ---
+    // --- HEADLESS EXECUTION ---
     private void spawnHeadless() {
         updateSettingsFromUI();
         simCounter++;
         String id = "Worker-" + simCounter;
 
-        // Pass the CURRENT recipe to the headless worker
         Map<String, Integer> workerRecipe = new HashMap<>(currentRecipeMap);
 
         HeadlessSimulation sim = new HeadlessSimulation(
@@ -278,6 +318,7 @@ public class Telemetry extends JFrame {
         new Thread(sim).start();
     }
 
+    // --- UTILS (Unchanged) ---
     private void stopSelectedSimulation() {
         int row = table.getSelectedRow();
         if (row == -1)
@@ -302,7 +343,6 @@ public class Telemetry extends JFrame {
         }
     }
 
-    // --- UTILS ---
     private void reindexRows() {
         rowMap.clear();
         for (int i = 0; i < tableModel.getRowCount(); i++) {
