@@ -147,9 +147,6 @@ public class Main extends PApplet {
                 cachedW = finalW;
                 cachedH = finalH;
             }
-            // NOTE: Removed 'else' block that cleared cache.
-            // If mapPath is null, we just assume "No Map for THIS simulation",
-            // but we keep the static cache alive in case user re-selects it later.
 
             // 3. SPAWN
             loadingMessage = "Spawning Agents...";
@@ -215,13 +212,29 @@ public class Main extends PApplet {
                 frameTime = 250_000_000;
             accumulator += frameTime * speed;
 
+            long batchLogicStart = 0;
+            boolean logicRan = false;
+
             synchronized (worldLock) {
                 while (accumulator >= NS_PER_TICK) {
-                    if (localWorld != null)
+                    if (localWorld != null) {
+                        if (!logicRan)
+                            batchLogicStart = System.nanoTime(); // Start timer on first update
                         localWorld.update();
+                        logicRan = true;
+                    }
                     accumulator -= NS_PER_TICK;
                 }
             }
+
+            // FIX: Only update logic stats if logic actually ran
+            if (logicRan) {
+                long logicEnd = System.nanoTime();
+                double frameLogicMs = (logicEnd - batchLogicStart) / 1_000_000.0;
+                // Weighted average for smoothing
+                lastLogicTimeMs = lastLogicTimeMs * 0.9 + frameLogicMs * 0.1;
+            }
+
             if (frameCount % 10 == 0 && telemetryWindow != null && localWorld != null)
                 reportTelemetry(localWorld, simId);
         } else {
@@ -262,6 +275,9 @@ public class Main extends PApplet {
     private void drawScene(World world, Object lockObj, float dt) {
         if (selectedAgent != null && selectedAgent.remove)
             selectedAgent = null;
+
+        // FIX: Start timing here to include map rendering
+        long renderStart = System.nanoTime();
 
         pushMatrix();
         lights();
@@ -320,6 +336,10 @@ public class Main extends PApplet {
             }
         }
         popMatrix();
+
+        // FIX: End timing here
+        long renderEnd = System.nanoTime();
+        lastDrawTimeMs = lastDrawTimeMs * 0.9 + ((renderEnd - renderStart) / 1_000_000.0) * 0.1;
 
         if (checkSelection && selectedAgent != null)
             selectedAgent = null;

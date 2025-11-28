@@ -33,16 +33,20 @@ public class AgentSpawner {
                 break;
 
             case "Car":
-                // Encapsulated Traffic Logic: Snap to grid
                 world.spawnRandom((x, y, z) -> {
-                    int rx = (x / 2) * 2;
-                    int ry = (y / 2) * 2;
+                    // SMART SNAPPING:
+                    // If we have a map, TRUST the map coordinates (x,y are definitely roads).
+                    // If we are in void mode, use Grid Snapping to make virtual lanes.
+                    int rx = x;
+                    int ry = y;
+
+                    if (!world.hasTerrain) {
+                        rx = (x / 2) * 2;
+                        ry = (y / 2) * 2;
+                    }
+
                     return new Car(p, world, rx, ry, 0);
                 }, count);
-                break;
-
-            default:
-                System.err.println("Unknown agent type: " + type);
                 break;
         }
     }

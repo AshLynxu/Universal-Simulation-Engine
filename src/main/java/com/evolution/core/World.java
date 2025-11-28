@@ -6,7 +6,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-// Required for instanceof checks in getGlobalStats
 import com.evolution.impl.bio.Bacterium;
 import com.evolution.impl.bio.HostCell;
 import com.evolution.impl.social.Voter;
@@ -17,7 +16,6 @@ public class World {
     public long tickCount = 0;
     public Map<Integer, List<Agent>> spatialHash;
 
-    // --- NEW: TERRAIN LAYER ---
     // 0 = Empty, 1 = Road/Walkable, 2 = Wall/Building
     public byte[][][] terrain;
     public boolean hasTerrain = false;
@@ -28,8 +26,6 @@ public class World {
         this.depth = d;
         this.population = Collections.synchronizedList(new ArrayList<>());
         this.spatialHash = new HashMap<>();
-
-        // Initialize Terrain Grid
         this.terrain = new byte[w][h][Math.max(1, d)];
     }
 
@@ -43,13 +39,80 @@ public class World {
 
     public boolean isRoad(int x, int y, int z) {
         if (!hasTerrain)
-            return true; // If no map loaded, everywhere is a road
+            return true;
         if (!isValid(x, y, z))
             return false;
         return terrain[x][y][Math.abs(z)] == 1;
     }
 
-    // --- EXISTING METHODS (Preserved) ---
+    // --- SPAWN LOGIC (FIXED) ---
+    public void spawnRandom(AgentFactory factory, int count) {
+        if (hasTerrain) {
+            spawnOnRoads(factory, count);
+        } else {
+            spawnInVoid(factory, count);
+        }
+    }
+
+    private void spawnInVoid(AgentFactory factory, int count) {
+        int spawned = 0;
+        int attempts = 0;
+        int maxAttempts = count * 50;
+
+        while (spawned < count && attempts < maxAttempts) {
+            int rx = (int) (Math.random() * width);
+            int ry = (int) (Math.random() * height);
+            int rz = (int) (Math.random() * -depth);
+
+            if (!isOccupied(rx, ry, rz)) {
+                Agent a = factory.create(rx, ry, rz);
+                population.add(a);
+                registerAgent(a);
+                spawned++;
+            }
+            attempts++;
+        }
+    }
+
+    private void spawnOnRoads(AgentFactory factory, int count) {
+        // 1. COLLECT ALL VALID ROAD TILES
+        List<int[]> candidates = new ArrayList<>();
+
+        // Scan the floor (Z=0) for roads
+        for (int x = 0; x < width; x++) {
+            for (int y = 0; y < height; y++) {
+                if (isRoad(x, y, 0) && !isOccupied(x, y, 0)) {
+                    candidates.add(new int[] { x, y, 0 });
+                }
+            }
+        }
+
+        if (candidates.isEmpty()) {
+            System.out.println("Warning: No road tiles found for spawning!");
+            return;
+        }
+
+        // 2. SHUFFLE FOR RANDOMNESS
+        Collections.shuffle(candidates);
+
+        // 3. SPAWN UP TO COUNT
+        int limit = Math.min(count, candidates.size());
+
+        for (int i = 0; i < limit; i++) {
+            int[] pos = candidates.get(i);
+
+            // Re-check occupancy (just in case factory creates multi-cell agents)
+            if (!isOccupied(pos[0], pos[1], pos[2])) {
+                Agent a = factory.create(pos[0], pos[1], pos[2]);
+                population.add(a);
+                registerAgent(a);
+            }
+        }
+
+        System.out.println("Spawned " + limit + " agents on roads (Requested: " + count + ")");
+    }
+
+    // --- CORE LOGIC (Preserved) ---
 
     private boolean isValid(int x, int y, int z) {
         return x >= 0 && x < width && y >= 0 && y < height && Math.abs(z) < depth;
@@ -100,7 +163,6 @@ public class World {
         List<Agent> nextGen = new ArrayList<>();
         List<Agent> deaths = new ArrayList<>();
 
-        // Synchronize for thread safety
         synchronized (population) {
             // Logic runs here
         }
@@ -205,30 +267,6 @@ public class World {
         float avg2 = (count == 0) ? 0 : sumTrait2 / count;
 
         return new float[] { avg1, avg2, (float) bacCount, (float) hostCount, (float) voterCount };
-    }
-
-    public void spawnRandom(AgentFactory factory, int count) {
-        int spawned = 0;
-        int attempts = 0;
-        while (spawned < count && attempts < count * 20) {
-            int rx = (int) (Math.random() * width);
-            int ry = (int) (Math.random() * height);
-            int rz = (int) (Math.random() * -depth);
-
-            // NEW: Only spawn on roads if terrain exists
-            boolean validLocation = !isOccupied(rx, ry, rz);
-            if (hasTerrain && !isRoad(rx, ry, rz)) {
-                validLocation = false;
-            }
-
-            if (validLocation) {
-                Agent a = factory.create(rx, ry, rz);
-                population.add(a);
-                registerAgent(a);
-                spawned++;
-            }
-            attempts++;
-        }
     }
 
     public interface AgentFactory {
