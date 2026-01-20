@@ -8,4 +8,7 @@ public class SimSettings {
 
     // How many pixels wide is one cell?
     public static int CELL_SIZE = 20;
+
+    // Debug
+    public static boolean DEBUG_MODE = false;
 }

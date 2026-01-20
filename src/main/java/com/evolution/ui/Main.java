@@ -137,7 +137,7 @@ public class Main extends PApplet {
                 loadingProgress = 0.8f;
             } else if (mapPath != null && new File(mapPath).exists()) {
                 // Pass lambda again, scaling progress from 20% to 90%
-                com.evolution.io.OsmLoader.load(tempWorld, mapPath, (msg, pct) -> {
+                com.evolution.io.OsmLoader.load(this, tempWorld, mapPath, (msg, pct) -> {
                     loadingMessage = msg;
                     loadingProgress = 0.2f + (pct * 0.7f);
                 });
@@ -305,6 +305,11 @@ public class Main extends PApplet {
             drawTerrain(world, cellSize);
         }
 
+        // Render Traffic Graph (Flow Overlay)
+        if (world.trafficGraph != null) {
+            world.trafficGraph.render(this);
+        }
+
         noStroke();
         synchronized (lockObj) {
             if (world.population != null) {
@@ -345,7 +350,73 @@ public class Main extends PApplet {
             selectedAgent = null;
         checkSelection = false;
 
+        drawLegend(world);
+
         HudOverlay.draw(this, frameRate, lastDrawTimeMs, lastLogicTimeMs, useBatchRendering);
+    }
+
+    private void drawLegend(World w) {
+        // 2D Overlay
+        hint(DISABLE_DEPTH_TEST);
+        camera(); // Reset camera to 2D
+        noLights();
+
+        float hudW = 240;
+        float hudH = 140;
+        float hudX = width - hudW - 20;
+        float hudY = height - hudH - 20;
+
+        fill(0, 0, 0, 150);
+        rect(hudX, hudY, hudW, hudH, 10);
+
+        fill(255);
+        textSize(14);
+        textAlign(LEFT, TOP);
+
+        int carCount = 0;
+        int tlCount = 0;
+        // Check car count from stats
+        float[] stats = w.getGlobalStats();
+        // Index 3 is Host/Car
+        carCount = (int) stats[3];
+
+        // Count Traffic Lights
+        if (w.population != null) {
+            for (int i = 0; i < w.population.size(); i++) {
+                Agent a = w.population.get(i);
+                if (a instanceof com.evolution.impl.traffic.TrafficLight)
+                    tlCount++;
+            }
+        }
+
+        text("Cars in Zone: " + carCount, hudX + 10, hudY + 10);
+        text("Traffic Lights: " + tlCount, hudX + 10, hudY + 30);
+
+        // Legend Colors
+        float ly = hudY + 55;
+
+        // Nodes
+        fill(0, 100, 255);
+        rect(hudX + 10, ly, 15, 15);
+        fill(255);
+        textSize(12);
+        text("Intersection (Blue)", hudX + 35, ly);
+
+        // Edges (Empty)
+        ly += 25;
+        fill(200);
+        rect(hudX + 10, ly, 15, 5); // Thin line-like
+        fill(255);
+        text("Road (Empty)", hudX + 35, ly - 5);
+
+        // Edges (Full)
+        ly += 25;
+        fill(255, 0, 0);
+        rect(hudX + 10, ly, 15, 5);
+        fill(255);
+        text("Road (Congested)", hudX + 35, ly - 5);
+
+        hint(ENABLE_DEPTH_TEST);
     }
 
     private void drawTerrain(World world, float scale) {
@@ -380,6 +451,13 @@ public class Main extends PApplet {
     public void keyPressed() {
         if (key == 'b' || key == 'B')
             useBatchRendering = !useBatchRendering;
+
+        if (key == 'c' || key == 'C') {
+            if (localWorld != null) {
+                localWorld.spawnRandom((x, y, z) -> new com.evolution.impl.traffic.Car(this, localWorld, x, y, z), 20);
+                System.out.println("Adding 20 Cars...");
+            }
+        }
     }
 
     void reportTelemetry(World w, String id) {
@@ -387,6 +465,12 @@ public class Main extends PApplet {
         float[] stats = w.getGlobalStats();
         telemetryWindow.updateStats(id, w.population.size(), (int) stats[2], (int) stats[3], (int) stats[4], stats[0],
                 stats[1], frameRate, sizeStr);
+
+        if (selectedAgent instanceof com.evolution.impl.traffic.TrafficLight) {
+            telemetryWindow.updateTrafficGraph(((com.evolution.impl.traffic.TrafficLight) selectedAgent).history);
+        } else {
+            telemetryWindow.updateTrafficGraph(null);
+        }
     }
 
     public void mouseDragged() {

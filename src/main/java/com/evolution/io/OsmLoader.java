@@ -1,20 +1,21 @@
 package com.evolution.io;
 
 import com.evolution.core.World;
+import com.evolution.core.graph.GraphNode;
+import com.evolution.core.graph.GraphEdge;
+import com.evolution.core.graph.TrafficGraph;
+import com.evolution.impl.traffic.TrafficLight;
+
+import processing.core.PApplet;
 import org.w3c.dom.*;
 import javax.xml.parsers.*;
 import java.io.File;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.function.BiConsumer;
 
 public class OsmLoader {
 
-    // Added 'reporter' callback for progress bars
-    public static void load(World world, String filePath, BiConsumer<String, Float> reporter) {
+    public static void load(PApplet p, World world, String filePath, BiConsumer<String, Float> reporter) {
         try {
             if (reporter != null)
                 reporter.accept("Opening File...", 0.05f);
@@ -25,12 +26,10 @@ public class OsmLoader {
             Document doc = dBuilder.parse(fXmlFile);
             doc.getDocumentElement().normalize();
 
-            // 1. Read Nodes
+            // 1. Parsing All Nodes
             NodeList nodes = doc.getElementsByTagName("node");
-            Map<String, float[]> nodeMap = new HashMap<>();
-
-            List<Float> lats = new ArrayList<>();
-            List<Float> lons = new ArrayList<>();
+            Map<String, float[]> nodeMap = new HashMap<>(); // ID -> {lat, lon}
+            Set<String> trafficSignalNodes = new HashSet<>();
 
             int totalNodes = nodes.getLength();
             if (reporter != null)
@@ -38,81 +37,222 @@ public class OsmLoader {
 
             for (int i = 0; i < totalNodes; i++) {
                 Element e = (Element) nodes.item(i);
+                String id = e.getAttribute("id");
                 float lat = Float.parseFloat(e.getAttribute("lat"));
                 float lon = Float.parseFloat(e.getAttribute("lon"));
-                lats.add(lat);
-                lons.add(lon);
-                nodeMap.put(e.getAttribute("id"), new float[] { lat, lon });
+                nodeMap.put(id, new float[] { lat, lon });
 
-                // Report progress every 5%
-                if (reporter != null && i % (totalNodes / 20) == 0) {
-                    float pct = 0.1f + (0.4f * ((float) i / totalNodes)); // 10% -> 50%
-                    reporter.accept("Parsing Nodes (" + (i * 100 / totalNodes) + "%)", pct);
+                // Check tags for traffic signals
+                NodeList tags = e.getElementsByTagName("tag");
+                for (int t = 0; t < tags.getLength(); t++) {
+                    Element tag = (Element) tags.item(t);
+                    if (tag.getAttribute("k").equals("highway") && tag.getAttribute("v").equals("traffic_signals")) {
+                        trafficSignalNodes.add(id);
+                    }
+                }
+
+                // Report progress occasionally
+                if (reporter != null && i % (Math.max(1, totalNodes / 20)) == 0) {
+                    float pct = 0.1f + (0.2f * ((float) i / totalNodes));
+                    reporter.accept("Parsing Nodes...", pct);
                 }
             }
 
+            // 2. Build Adjacency List (Nodes in Ways) to find LCC
             if (reporter != null)
-                reporter.accept("Filtering Outliers...", 0.5f);
-            float[] latBounds = getCleanBounds(lats);
-            float[] lonBounds = getCleanBounds(lons);
-            float minLat = latBounds[0], maxLat = latBounds[1];
-            float minLon = lonBounds[0], maxLon = lonBounds[1];
+                reporter.accept("Analyzing Connectivity...", 0.3f);
 
-            // 2. Read Ways
+            Map<String, List<String>> adj = new HashMap<>();
             NodeList ways = doc.getElementsByTagName("way");
             int totalWays = ways.getLength();
-            if (reporter != null)
-                reporter.accept("Building Roads...", 0.6f);
-
-            int roadsCount = 0;
 
             for (int i = 0; i < totalWays; i++) {
                 Element way = (Element) ways.item(i);
                 boolean isRoad = false;
                 NodeList tags = way.getElementsByTagName("tag");
                 for (int t = 0; t < tags.getLength(); t++) {
-                    Element tag = (Element) tags.item(t);
-                    if (tag.getAttribute("k").equals("highway")) {
+                    if (((Element) tags.item(t)).getAttribute("k").equals("highway")) {
                         isRoad = true;
                         break;
                     }
                 }
 
                 if (isRoad) {
-                    roadsCount++;
                     NodeList nds = way.getElementsByTagName("nd");
-                    float[] prevPos = null;
-
+                    String prevNode = null;
                     for (int n = 0; n < nds.getLength(); n++) {
-                        Element nd = (Element) nds.item(n);
-                        String ref = nd.getAttribute("ref");
-                        float[] coords = nodeMap.get(ref);
+                        String currNode = ((Element) nds.item(n)).getAttribute("ref");
+                        if (!nodeMap.containsKey(currNode))
+                            continue; // Skip missing nodes
 
-                        if (coords != null) {
-                            if (coords[0] < minLat || coords[0] > maxLat || coords[1] < minLon || coords[1] > maxLon)
-                                continue;
+                        adj.putIfAbsent(currNode, new ArrayList<>());
 
-                            int x = (int) map(coords[1], minLon, maxLon, 2, world.width - 3);
-                            int y = (int) map(coords[0], minLat, maxLat, world.height - 3, 2);
+                        if (prevNode != null) {
+                            adj.get(prevNode).add(currNode);
+                            adj.get(currNode).add(prevNode);
+                        }
+                        prevNode = currNode;
+                    }
+                }
+            }
 
-                            if (prevPos != null) {
-                                drawLine(world, (int) prevPos[0], (int) prevPos[1], x, y);
-                            }
-                            prevPos = new float[] { x, y };
+            // 3. Find Largest Connected Component (BFS)
+            if (reporter != null)
+                reporter.accept("Finding Graph LCC...", 0.4f);
+
+            Set<String> visited = new HashSet<>();
+            Set<String> lccNodes = new HashSet<>();
+            int maxComponentSize = 0;
+
+            for (String startNode : adj.keySet()) {
+                if (visited.contains(startNode))
+                    continue;
+
+                Set<String> currentComponent = new HashSet<>();
+                Queue<String> queue = new LinkedList<>();
+                queue.add(startNode);
+                visited.add(startNode);
+                currentComponent.add(startNode);
+
+                while (!queue.isEmpty()) {
+                    String u = queue.poll();
+                    for (String v : adj.getOrDefault(u, Collections.emptyList())) {
+                        if (!visited.contains(v)) {
+                            visited.add(v);
+                            currentComponent.add(v);
+                            queue.add(v);
                         }
                     }
                 }
 
-                // Report progress part 2
+                if (currentComponent.size() > maxComponentSize) {
+                    maxComponentSize = currentComponent.size();
+                    lccNodes = currentComponent;
+                }
+            }
+
+            System.out.println("LCC Algorithm: Kept " + lccNodes.size() + " nodes (Largest Component) out of "
+                    + adj.size() + " road nodes.");
+
+            // 4. Recalculate Bounds using ONLY LCC nodes
+            List<Float> lccLats = new ArrayList<>();
+            List<Float> lccLons = new ArrayList<>();
+            for (String nodeId : lccNodes) {
+                float[] coords = nodeMap.get(nodeId);
+                lccLats.add(coords[0]);
+                lccLons.add(coords[1]);
+            }
+
+            if (lccLats.isEmpty()) {
+                System.out.println("No road nodes found in LCC!");
+                return;
+            }
+
+            float[] latBounds = getCleanBounds(lccLats);
+            float[] lonBounds = getCleanBounds(lccLons);
+            float minLat = latBounds[0], maxLat = latBounds[1];
+            float minLon = lonBounds[0], maxLon = lonBounds[1];
+
+            // 5. Pre-Scan LCC Ways for Intersection Detection (Usage Count)
+            Map<String, Integer> nodeUsageCount = new HashMap<>(); // How many ways use this node?
+            for (int i = 0; i < totalWays; i++) {
+                Element way = (Element) ways.item(i);
+                boolean isRoad = false;
+                NodeList tags = way.getElementsByTagName("tag");
+                for (int t = 0; t < tags.getLength(); t++) {
+                    if (((Element) tags.item(t)).getAttribute("k").equals("highway")) {
+                        isRoad = true;
+                        break;
+                    }
+                }
+                if (isRoad) {
+                    NodeList nds = way.getElementsByTagName("nd");
+                    for (int n = 0; n < nds.getLength(); n++) {
+                        String ref = ((Element) nds.item(n)).getAttribute("ref");
+                        if (lccNodes.contains(ref)) {
+                            nodeUsageCount.put(ref, nodeUsageCount.getOrDefault(ref, 0) + 1);
+                        }
+                    }
+                }
+            }
+
+            // 6. Build Final Graph
+            if (reporter != null)
+                reporter.accept("Building Graph...", 0.6f);
+
+            for (int i = 0; i < totalWays; i++) {
+                Element way = (Element) ways.item(i);
+                boolean isRoad = false;
+                boolean isOneWay = false;
+
+                NodeList tags = way.getElementsByTagName("tag");
+                for (int t = 0; t < tags.getLength(); t++) {
+                    Element tag = (Element) tags.item(t);
+                    if (tag.getAttribute("k").equals("highway"))
+                        isRoad = true;
+                    if (tag.getAttribute("k").equals("oneway") && tag.getAttribute("v").equals("yes"))
+                        isOneWay = true;
+                }
+
+                if (isRoad) {
+                    NodeList nds = way.getElementsByTagName("nd");
+                    String lastIntersectId = null;
+
+                    for (int n = 0; n < nds.getLength(); n++) {
+                        String ref = ((Element) nds.item(n)).getAttribute("ref");
+
+                        // Strict LCC Filter
+                        if (!lccNodes.contains(ref)) {
+                            // If we hit a gap in the way (non-LCC node), we must break the edge chain
+                            lastIntersectId = null;
+                            continue;
+                        }
+
+                        float[] coords = nodeMap.get(ref);
+
+                        // Map coordinates
+                        int x = (int) map(coords[1], minLon, maxLon, 2, world.width - 3);
+                        int y = (int) map(coords[0], minLat, maxLat, world.height - 3, 2);
+
+                        // Graph Logic
+                        boolean isEnd = (n == 0 || n == nds.getLength() - 1);
+                        boolean isIntersect = (nodeUsageCount.getOrDefault(ref, 0) > 1);
+                        boolean hasSignal = trafficSignalNodes.contains(ref);
+
+                        if (isEnd || isIntersect || hasSignal) {
+                            world.trafficGraph.addNode(ref, x, y);
+
+                            if (lastIntersectId != null) {
+                                world.trafficGraph.addEdge(lastIntersectId, ref, isOneWay);
+                            }
+                            lastIntersectId = ref;
+                        }
+                    }
+                }
+
+                // Report progress
                 if (reporter != null && i % (Math.max(1, totalWays / 20)) == 0) {
-                    float pct = 0.6f + (0.35f * ((float) i / totalWays)); // 60% -> 95%
+                    float pct = 0.6f + (0.35f * ((float) i / totalWays));
                     reporter.accept("Paving Roads...", pct);
                 }
             }
 
+            // 7. Spawn Signals (Only on LCC nodes)
+            if (p != null) {
+                for (String signalId : trafficSignalNodes) {
+                    if (!lccNodes.contains(signalId))
+                        continue;
+
+                    GraphNode gn = world.trafficGraph.getNode(signalId);
+                    if (gn != null) {
+                        TrafficLight tl = new TrafficLight(p, world, gn);
+                        world.population.add(tl);
+                    }
+                }
+            }
+
             if (reporter != null)
-                reporter.accept("Finalizing...", 1.0f);
-            System.out.println("Imported " + roadsCount + " roads.");
+                reporter.accept("Done.", 1.0f);
 
         } catch (Exception e) {
             e.printStackTrace();
@@ -182,32 +322,6 @@ public class OsmLoader {
         if (min == Float.MAX_VALUE)
             return new float[] { values.get(0), values.get(values.size() - 1) };
         return new float[] { min, max };
-    }
-
-    private static void drawLine(World world, int x0, int y0, int x1, int y1) {
-        int dx = Math.abs(x1 - x0);
-        int dy = Math.abs(y1 - y0);
-        int sx = x0 < x1 ? 1 : -1;
-        int sy = y0 < y1 ? 1 : -1;
-        int err = dx - dy;
-        while (true) {
-            world.setTerrain(x0, y0, 0, (byte) 1);
-            if (x0 + 1 < world.width)
-                world.setTerrain(x0 + 1, y0, 0, (byte) 1);
-            if (y0 + 1 < world.height)
-                world.setTerrain(x0, y0 + 1, 0, (byte) 1);
-            if (x0 == x1 && y0 == y1)
-                break;
-            int e2 = 2 * err;
-            if (e2 > -dy) {
-                err -= dy;
-                x0 += sx;
-            }
-            if (e2 < dx) {
-                err += dx;
-                y0 += sy;
-            }
-        }
     }
 
     private static float map(float value, float start1, float stop1, float start2, float stop2) {

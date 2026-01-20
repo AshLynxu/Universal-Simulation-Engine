@@ -34,6 +34,9 @@ public class Telemetry extends JFrame {
     private JTextField widthField, heightField, depthField;
     private JButton startVisualBtn;
 
+    // Graph
+    private TrafficGraphPanel trafficGraph;
+
     // --- RECIPE COMPONENTS ---
     private JComboBox<String> agentTypeSelector;
     private JTextField countField;
@@ -69,11 +72,17 @@ public class Telemetry extends JFrame {
         setVisible(true);
     }
 
+    public void updateTrafficGraph(java.util.List<int[]> history) {
+        if (trafficGraph != null) {
+            trafficGraph.setHistory(history);
+        }
+    }
+
     private JPanel createDashboardPanel() {
         JPanel panel = new JPanel(new BorderLayout());
 
         // --- 1. STATS TABLE ---
-        String[] columns = { "Sim ID", "Total", "Bac", "Host", "Voter", "Avg Var 1", "Avg Var 2", "FPS", "Size" };
+        String[] columns = { "Sim ID", "Total", "Bac", "Host/Car", "Voter", "Avg Var 1", "Avg Var 2", "FPS", "Size" };
         tableModel = new DefaultTableModel(columns, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
@@ -98,13 +107,25 @@ public class Telemetry extends JFrame {
             }
         });
 
-        JScrollPane scrollPane = new JScrollPane(table);
+        // Table Styling
         table.setBackground(new Color(40, 40, 40));
         table.setForeground(Color.GREEN);
         table.setFont(new Font("Consolas", Font.PLAIN, 14));
-        panel.add(scrollPane, BorderLayout.CENTER);
 
-        // --- 2. CONTROL PANEL ---
+        JScrollPane tableScroll = new JScrollPane(table);
+        tableScroll.setPreferredSize(new Dimension(800, 200));
+
+        // --- 2. TRAFFIC GRAPH ---
+        trafficGraph = new TrafficGraphPanel();
+
+        // Combine Table and Graph in CENTER
+        JPanel centerContainer = new JPanel(new GridLayout(2, 1));
+        centerContainer.add(tableScroll);
+        centerContainer.add(trafficGraph);
+
+        panel.add(centerContainer, BorderLayout.CENTER);
+
+        // --- 3. CONTROL PANEL ---
         JPanel controlPanel = new JPanel();
         controlPanel.setLayout(new BoxLayout(controlPanel, BoxLayout.Y_AXIS));
         controlPanel.setBackground(new Color(30, 30, 30));

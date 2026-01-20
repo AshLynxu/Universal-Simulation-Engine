@@ -9,12 +9,16 @@ import java.util.Map;
 import com.evolution.impl.bio.Bacterium;
 import com.evolution.impl.bio.HostCell;
 import com.evolution.impl.social.Voter;
+import com.evolution.impl.traffic.Car; // Added Import
+import com.evolution.core.graph.TrafficGraph;
+import com.evolution.io.DataLogger; // Added Import
 
 public class World {
     public int width, height, depth;
     public List<Agent> population;
     public long tickCount = 0;
     public Map<Integer, List<Agent>> spatialHash;
+    public TrafficGraph trafficGraph;
 
     // 0 = Empty, 1 = Road/Walkable, 2 = Wall/Building
     public byte[][][] terrain;
@@ -26,6 +30,7 @@ public class World {
         this.depth = d;
         this.population = Collections.synchronizedList(new ArrayList<>());
         this.spatialHash = new HashMap<>();
+        this.trafficGraph = new TrafficGraph();
         this.terrain = new byte[w][h][Math.max(1, d)];
     }
 
@@ -47,7 +52,8 @@ public class World {
 
     // --- SPAWN LOGIC (FIXED) ---
     public void spawnRandom(AgentFactory factory, int count) {
-        if (hasTerrain) {
+        boolean hasGraph = (trafficGraph != null && !trafficGraph.nodes.isEmpty());
+        if (hasTerrain || hasGraph) {
             spawnOnRoads(factory, count);
         } else {
             spawnInVoid(factory, count);
@@ -75,20 +81,59 @@ public class World {
     }
 
     private void spawnOnRoads(AgentFactory factory, int count) {
-        // 1. COLLECT ALL VALID ROAD TILES
+        // 1. COLLECT VALID SPAWN POINTS
+        // Use Graph Data if available (since terrain raster is gone)
         List<int[]> candidates = new ArrayList<>();
 
-        // Scan the floor (Z=0) for roads
-        for (int x = 0; x < width; x++) {
-            for (int y = 0; y < height; y++) {
-                if (isRoad(x, y, 0) && !isOccupied(x, y, 0)) {
-                    candidates.add(new int[] { x, y, 0 });
+        if (trafficGraph != null && !trafficGraph.nodes.isEmpty()) {
+            // A. Add Nodes (Intersections)
+            for (com.evolution.core.graph.GraphNode n : trafficGraph.nodes.values()) {
+                int nx = (int) n.pos.x;
+                int ny = (int) n.pos.y;
+                if (!isOccupied(nx, ny, 0)) {
+                    candidates.add(new int[] { nx, ny, 0 });
+                }
+
+                // B. Add Edges (Road Segments) - To increase capacity
+                for (com.evolution.core.graph.GraphEdge e : n.outgoing) {
+                    float len = e.length;
+                    int steps = (int) len;
+                    // Step every 1 unit (approx 1 cell)
+                    for (int i = 1; i < steps; i++) {
+                        float t = (float) i / steps;
+                        int ex = (int) (e.from.pos.x + (e.to.pos.x - e.from.pos.x) * t);
+                        int ey = (int) (e.from.pos.y + (e.to.pos.y - e.from.pos.y) * t);
+
+                        // Check if valid and empty
+                        if (isValid(ex, ey, 0) && !isOccupied(ex, ey, 0)) {
+                            // Ensure uniqueness?
+                            // Using list, duplicates might occur if edges overlap or are bi-directional
+                            // Bi-directional edges cover same pixels.
+                            // But usually GraphEdge is directed. Bi-directional means 2 edges.
+                            // If we pick a pixel on Forward edge, and spawn there, isOccupied handles the
+                            // Backward edge collision.
+                            candidates.add(new int[] { ex, ey, 0 });
+                        }
+                    }
+                }
+            }
+
+            // Deduplicate candidates based on spatial hash logic implicitly via set?
+            // Actually, list is fine. When we spawn, we check `isOccupied`.
+
+        } else {
+            // Fallback: Scan the floor (Z=0) for roads (if terrain exists)
+            for (int x = 0; x < width; x++) {
+                for (int y = 0; y < height; y++) {
+                    if (isRoad(x, y, 0) && !isOccupied(x, y, 0)) {
+                        candidates.add(new int[] { x, y, 0 });
+                    }
                 }
             }
         }
 
         if (candidates.isEmpty()) {
-            System.out.println("Warning: No road tiles found for spawning!");
+            System.out.println("Warning: No road tiles or graph nodes found for spawning!");
             return;
         }
 
@@ -160,6 +205,25 @@ public class World {
 
     public void update() {
         tickCount++;
+
+        // Update Graph (ACO Evaporation etc)
+        if (trafficGraph != null) {
+            trafficGraph.updateACO();
+
+            // Log Stats every 100 ticks
+            if (tickCount % 100 == 0) {
+                int activeCars = 0;
+                synchronized (population) {
+                    for (Agent a : population) {
+                        if (a instanceof Car && !((Car) a).remove)
+                            activeCars++;
+                    }
+                }
+                DataLogger.getInstance().log(tickCount, trafficGraph.getAverageTripDuration(), activeCars,
+                        trafficGraph.getCompletedTrips());
+            }
+        }
+
         List<Agent> nextGen = new ArrayList<>();
         List<Agent> deaths = new ArrayList<>();
 
@@ -240,6 +304,7 @@ public class World {
         int bacCount = 0;
         int hostCount = 0;
         int voterCount = 0;
+        int carCount = 0; // Added Car Count
 
         synchronized (population) {
             for (Agent a : population) {
@@ -249,6 +314,8 @@ public class World {
                     hostCount++;
                 else if (a instanceof Voter)
                     voterCount++;
+                else if (a instanceof Car) // Check for Car
+                    carCount++;
 
                 if (a.data.containsKey("virulence"))
                     sumTrait1 += (float) a.data.get("virulence");
@@ -266,7 +333,17 @@ public class World {
         float avg1 = (count == 0) ? 0 : sumTrait1 / count;
         float avg2 = (count == 0) ? 0 : sumTrait2 / count;
 
-        return new float[] { avg1, avg2, (float) bacCount, (float) hostCount, (float) voterCount };
+        // Return Car count in the Host slot (hack) or repurpose fields
+        // Order: avg1, avg2, bac, host, voter
+        // Let's use the 'host' slot for Cars if it's a Traffic world, or just sum them.
+        // Better: Use the 'voter' slot for Cars if voter is 0?
+        // Or simply add it to the 'total' (count) and let the UI handle the breakdown
+        // logic if it was flexible.
+        // But Telemetry expects fixed array.
+        // Let's replace 'Host' with 'Car' if Cars exist, as they likely won't mix.
+        float slot3 = (carCount > 0) ? (float) carCount : (float) hostCount;
+
+        return new float[] { avg1, avg2, (float) bacCount, slot3, (float) voterCount };
     }
 
     public interface AgentFactory {
